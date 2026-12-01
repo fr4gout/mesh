@@ -1,29 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../App.tsx';
-import { dayOf, nf, terms, tk, todayIso, useCountUp, weekday, type Month } from '../lib.ts';
-import { Avatar, Card, Count, Icon, Money } from '../ui.tsx';
+import { api, dayOf, nf, terms, tk, todayIso, useCountUp, weekday, type Month } from '../lib.ts';
+import { Avatar, Card, Icon, Money, useToast } from '../ui.tsx';
 
-function useHeight(ref: { current: HTMLElement | null }) {
-  const [h, setH] = useState(0);
-  useEffect(() => { const el = ref.current; if (!el) return; const ro = new ResizeObserver(() => setH(el.clientHeight)); ro.observe(el); return () => ro.disconnect(); }, [ref]);
-  return [ref, h] as const;
-}
 
-function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
-  useEffect(() => {
-    const el = ref.current; if (!el) return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth)); ro.observe(el); setW(el.clientWidth);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w] as const;
-}
 
 export function Today() {
   const { month, title, monthError, me, isOpen, boot } = useApp();
   if (monthError && !month) return <Card title="Couldn't read this month"><p className="muted">{monthError}</p></Card>;
-  if (!month) return <div className="dash"><div className="skel c-hero" style={{ height: 300 }} /><div className="skel c-bill" style={{ height: 300 }} /><div className="skel c-kpis" style={{ height: 300 }} /></div>;
+  if (!month) return <div className="today"><div className="skel" style={{ gridArea: 'hero', height: 220 }} /><div className="skel" style={{ gridArea: 'chart', height: 340 }} /></div>;
   const m = month;
   const n = m.days.length || 30;
   const t = todayIso();
@@ -31,153 +16,155 @@ export function Today() {
   const dayNo = future ? 0 : isOpen && t.startsWith(m.key) ? dayOf(t) : n;
   const mine = m.settle.find(r => r.name.trim().toLowerCase() === me.member.trim().toLowerCase());
   const myWho = m.who.find(w => w.name.trim().toLowerCase() === me.member.trim().toLowerCase());
-  const recent = m.days.filter(d => d.amount).slice().reverse().slice(0, 6);
+  const recent = m.days.filter(d => d.amount).slice().reverse().slice(0, 5);
   const manager = boot.settings.manager || 'Manager';
   const bazarDays = m.days.filter(d => d.amount).length;
-  const focus = m.days.find(d => d.date === t) ?? [...m.days].reverse().find(d => Object.keys(d.meals).length) ?? m.days[0];
-  const focusTotal = focus ? Object.values(focus.meals).reduce((a, b) => a + b, 0) : 0;
-  const lastBuy = [...m.days].reverse().find(d => d.amount);
+  const left = n - dayNo;
+  const todayRow = m.days.find(d => d.date === t);
 
   return (
-    <>
-      <div className="head">
-        <div>
-          <h1>{title}</h1>
-          <p className="sub">{future ? 'Starts soon' : isOpen ? `Day ${dayNo} of ${n}` : 'Past month'} · straight from the Google Sheet</p>
-        </div>
-        {isOpen && <div className="actions"><a className="btn" href="#meals"><Icon.meals />Today's meals</a><a className="btn ghost" href="#bazar"><Icon.plus />Add bazar</a></div>}
-      </div>
+    <div className="today">
+      <header className="hero">
+        <p className="hero-date">{isOpen && todayRow ? longDate(t) : m.title}</p>
+        <h1 className="rate" aria-label={`${tk(m.kpi.rate, 2)} a meal`}><RateFigure v={m.kpi.rate} /><span className="per">{isOpen ? 'a meal so far' : 'a meal'}</span></h1>
+        <p className="hero-sub">
+          {tk(m.kpi.spent)} spent on bazar over {bazarDays} {bazarDays === 1 ? 'day' : 'days'}, {nf(m.kpi.meals)} {m.kpi.meals === 1 ? 'meal' : 'meals'} eaten.
+          {isOpen && !future ? ` ${left} ${left === 1 ? 'day' : 'days'} to go.` : future ? ' Starts on the 1st.' : ''}
+        </p>
+        {isOpen && <div className="hero-act"><a className="btn" href="#bazar"><Icon.plus />Add bazar</a><a className="btn ghost" href="#meals">All meals</a></div>}
+      </header>
 
-      <div className="dash stagger">
-        <section className="mcard c-hero" style={{ ['--i' as string]: 0 }}>
-          <div className="top-row">
-            <span className="label">Meal rate<span className="dim"> · {short(m.title)}</span></span>
-            <span className="live"><i />{isOpen ? 'Live' : 'Final'}</span>
-          </div>
-          <div className="big"><RateFigure v={m.kpi.rate} /><span className="per">per meal</span></div>
-          <p className="when">{future ? 'Starts on the 1st' : isOpen ? `Day ${dayNo} of ${n}` : `${n} days`} · {bazarDays} bazar {bazarDays === 1 ? 'day' : 'days'}</p>
-          <div className="mid">
+      {isOpen && todayRow && me.member && m.members.some(x => x.toLowerCase() === me.member.toLowerCase()) &&
+        <QuickMeals date={t} name={m.members.find(x => x.toLowerCase() === me.member.toLowerCase())!} value={todayRow.meals[m.members.find(x => x.toLowerCase() === me.member.toLowerCase())!] ?? 0} house={Object.values(todayRow.meals).reduce((a, b) => a + b, 0)} />}
+
+      <Slip m={m} mine={mine} who={myWho?.text} name={me.member} manager={manager} />
+
+      <WallChart m={m} today={t} me={me.member} />
+
+      <section className="plain who-sec">
+        <div className="plain-h"><h2>Who pays whom</h2><a href="#settle" className="small">Full bill</a></div>
+        <WhoPays who={m.who} me={me.member} manager={manager} />
+      </section>
+
+      <section className="plain bazar-sec">
+        <div className="plain-h"><h2>Latest bazar</h2><a href="#bazar" className="small">All days</a></div>
+        {recent.length ? <div className="list">{recent.map(d => (
+          <div className="entry" key={d.date}>
+            <div className="date-tag">{dayOf(d.date)}<small>{weekday(d.date)}</small></div>
             <div>
-              <div className="lbl"><span>{focus ? (focus.date === t ? "Today's meals" : `Meals on ${dayOf(focus.date)} ${weekday(focus.date)}`) : 'Meals'}</span><b>{focusTotal}</b></div>
-              <div className="mrow">{m.members.map(name => (
-                <span key={name} className={'mchip' + ((focus?.meals[name] ?? 0) ? '' : ' zero')} title={name}><Avatar name={name} size="sm" /><b>{focus?.meals[name] ?? 0}</b></span>))}</div>
+              <div className="t">{d.shoppers.join(', ') || 'Bazar'}</div>
+              {d.desc ? <div className="muted small">{d.desc}</div> : terms(d.expr).length > 1 && <div className="muted small">{terms(d.expr).length} items</div>}
             </div>
-            {lastBuy && <div className="lastbuy">
-              <span className="lbl"><span>Last bazar</span></span>
-              <div><b>{tk(lastBuy.amount)}</b><span> · {lastBuy.shoppers.join(', ') || 'Bazar'} · {dayOf(lastBuy.date)} {weekday(lastBuy.date)}</span></div>
-            </div>}
-          </div>
-          <div className="stats">
-            <div><span>Spent</span><b><Money value={m.kpi.spent} /></b></div>
-            <div><span>Meals</span><b><Count value={m.kpi.meals} /></b></div>
-            <div><span>Cash in hand</span><b><Money value={m.kpi.cashLeft} /></b></div>
-            <div><span>{future || isOpen ? 'Days left' : 'Days'}</span><b>{future ? n : isOpen ? n - dayNo : n}</b></div>
-          </div>
-        </section>
-
-        <MyBill m={m} mine={mine} who={myWho?.text} name={me.member} manager={manager} />
-
-        <div className="kpis c-kpis" style={{ ['--i' as string]: 2 }}>
-          <div className="kpi"><span><Icon.cart />Bazar spent</span><b><Money value={m.kpi.spent} /></b></div>
-          <div className="kpi"><span><Icon.wallet />Bazar money in</span><b><Money value={m.kpi.paidIn} /></b></div>
-          <div className="kpi"><span><Icon.meals />Meals</span><b><Count value={m.kpi.meals} /></b></div>
-          <div className="kpi"><span><Icon.bolt />House bills</span><b><Money value={m.kpi.bills} /></b></div>
-        </div>
-
-        <Card className="c8" i={3} title="Daily bazar" aside={<span className="muted">{tk(m.kpi.spent)} over {m.days.filter(d => d.amount).length} days</span>}>
-          <Daily m={m} today={t} />
-        </Card>
-
-        <Card className="c4" i={4} title="Who pays whom" aside={<a href="#settle" className="small">Full bill</a>}>
-          <WhoPays who={m.who} me={me.member} manager={manager} />
-        </Card>
-
-        <Card className="c6" i={5} title="Bazar paid vs meals eaten" aside={<span className="muted">at {tk(m.kpi.rate, 2)} a meal</span>}>
-          <Balance rows={m.summary.map(s => ({ name: s.name, v: s.status }))} me={me.member} />
-        </Card>
-
-        <Card className="c6" i={6} title="Latest bazar" aside={<a href="#bazar" className="small">All days</a>}>
-          {recent.length ? <div className="list">{recent.map(d => (
-            <div className="entry" key={d.date}>
-              <div className="date-tag">{dayOf(d.date)}<small>{weekday(d.date)}</small></div>
-              <div>
-                <div className="t" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>{d.shoppers.length ? d.shoppers.map(s => <Avatar key={s} name={s} size="sm" />) : null}<span>{d.shoppers.join(', ') || 'Bazar'}</span></div>
-                {d.desc && <div className="muted small">{d.desc}</div>}
-                {terms(d.expr).length > 1 && <div className="sum-chips">{terms(d.expr).map((x, i) => <span key={i}>{x}</span>)}</div>}
-              </div>
-              <div className="amt">{tk(d.amount)}</div>
-            </div>))}</div> : <p className="empty">No bazar yet this month.</p>}
-        </Card>
-      </div>
-    </>
-  );
-}
-
-const short = (t: string) => t.replace(/ (\d{2})(\d{2})$/, ' ’$2');
-
-/** ৳4,468 big, .00 small: easier to read at a glance. */
-function RateFigure({ v }: { v: number }) {
-  const c = useCountUp(v);
-  const [whole, dec] = c.toFixed(2).split('.');
-  return <span className="num"><span className="cur">৳</span>{Number(whole).toLocaleString('en-IN')}<span className="dec">.{dec}</span></span>;
-}
-
-function Daily({ m, today }: { m: Month; today: string }) {
-  const [ref, w] = useWidth<HTMLDivElement>();
-  const [, h] = useHeight(ref);
-  const H = Math.max(230, h), pb = 24, pt = 22;
-  const n = m.days.length || 30;
-  const max = Math.max(1, ...m.days.map(d => d.amount));
-  const bw = w / n;
-  const top = m.days.reduce((a, d) => (d.amount > a.amount ? d : a), m.days[0] ?? { amount: 0, date: '' });
-  const y = (v: number) => pt + (H - pt - pb) * (1 - v / max);
-  return (
-    <div className="chart" ref={ref}>
-      {w > 0 && <svg viewBox={`0 0 ${w} ${H}`} aria-label="Bazar money spent each day">
-        {[0.5, 1].map(f => <line key={f} className="grid-l" x1="0" x2={w} y1={y(max * f)} y2={y(max * f)} strokeDasharray="3 5" />)}
-        {m.days.map((d, i) => {
-          const h = Math.max(d.amount ? 3 : 2, H - pb - y(d.amount));
-          const cls = d.date === today ? 'bar today' : d.amount ? 'bar' : 'bar dim';
-          return <g key={d.date}>
-            <rect className={cls} x={i * bw + bw * 0.18} y={H - pb - h} width={Math.max(2, bw * 0.64)} height={h} rx={Math.min(4, bw * 0.25)} style={{ animationDelay: `${i * 18}ms` }}><title>{`${d.date}: ${tk(d.amount)}`}</title></rect>
-            {(i === 0 || (i + 1) % 5 === 0) && <text x={i * bw + bw / 2} y={H - 6} textAnchor="middle">{i + 1}</text>}
-          </g>;
-        })}
-        {top && top.amount > 0 && w > 360 && (() => { const i = m.days.indexOf(top); return <text className="val" x={Math.min(w - 4, Math.max(30, i * bw + bw / 2))} y={y(top.amount) - 6} textAnchor="middle">{tk(top.amount)}</text>; })()}
-      </svg>}
+            <div className="amt">{tk(d.amount)}</div>
+          </div>))}</div> : <p className="empty">No bazar yet. The first trip shows up here.</p>}
+      </section>
     </div>
   );
 }
 
-function MyBill({ m, mine, who, name, manager }: { m: Month; mine?: Month['settle'][number]; who?: string; name: string; manager: string }) {
+const longDate = (iso: string) => new Date(iso + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+
+/** ৳4,468 in signboard type, the paisa small. */
+function RateFigure({ v }: { v: number }) {
+  const c = useCountUp(v);
+  const [whole, dec] = c.toFixed(2).split('.');
+  return <span className="fig"><span className="cur">৳</span>{Number(whole).toLocaleString('en-IN')}<span className="dec">.{dec}</span></span>;
+}
+
+/** Your meals today, one tap away. */
+function QuickMeals({ date, name, value, house }: { date: string; name: string; value: number; house: number }) {
+  const { title, reloadMonth, canWrite } = useApp();
+  const toast = useToast();
+  const [v, setV] = useState(value);
+  const [bump, setBump] = useState(0);
+  const timer = useRef(0);
+  useEffect(() => setV(value), [value]);
+  const change = (d: number) => {
+    const next = Math.max(0, Math.min(9, v + d)); if (next === v) return;
+    setV(next); setBump(b => b + 1);
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(async () => {
+      try { await api('/api/meals', 'PUT', { title, date, counts: { [name]: next } }); toast(`Saved: ${next} ${next === 1 ? 'meal' : 'meals'} today`); }
+      catch (e) { toast((e as Error).message, true); setV(value); }
+      reloadMonth();
+    }, 700);
+  };
+  return (
+    <section className="quick" aria-label="Your meals today">
+      <div className="quick-t"><b>Your meals today</b><span className="muted small">{house + (v - value)} in the house</span></div>
+      <div className="quick-c">
+        <button className="round" onClick={() => change(-1)} disabled={!canWrite || v === 0} aria-label="One meal less">−</button>
+        <span key={bump} className={'quick-n' + (bump ? ' bump' : '')} aria-live="polite">{v}</span>
+        <button className="round plus" onClick={() => change(1)} disabled={!canWrite} aria-label="One meal more">+</button>
+      </div>
+    </section>
+  );
+}
+
+/** The meal chart from the wall: one row per person, one column per day, a dot per meal. */
+function WallChart({ m, today, me }: { m: Month; today: string; me: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const ti = m.days.findIndex(d => d.date === today);
+  useEffect(() => {
+    const el = ref.current; if (!el || ti < 0) return;
+    const col = el.querySelector<HTMLElement>(`[data-c="${ti}"]`);
+    if (col) el.scrollLeft = Math.max(0, col.offsetLeft - el.clientWidth * 0.6);
+  }, [ti, m.key]);
+  const max = Math.max(1, ...m.days.map(d => d.amount));
+  const meIs = (n: string) => !!me && n.toLowerCase() === me.toLowerCase();
+  const total = (n: string) => m.days.reduce((a, d) => a + (d.meals[n] ?? 0), 0);
+  return (
+    <section className="wall" aria-label="Meal chart">
+      <div className="wall-h"><h2>Meal chart</h2><span className="muted small">One dot per meal. Bars show bazar money spent that day.</span></div>
+      <div className="wall-s" ref={ref}>
+        <table className="wc" style={{ ['--n' as string]: m.days.length }}>
+          <thead><tr><th className="nm" scope="col"><span className="sr">Name</span></th>
+            {m.days.map((d, i) => <th key={d.date} data-c={i} scope="col" className={(d.date === today ? 'td ' : '') + (d.date > today ? 'fut' : '')}><a href="#meals"><b>{i + 1}</b><small>{weekday(d.date).slice(0, 2)}</small></a></th>)}
+            <th className="tot" scope="col">Meals</th></tr></thead>
+          <tbody>{m.members.map(n => (
+            <tr key={n} className={meIs(n) ? 'me' : ''}>
+              <th scope="row" className="nm"><Avatar name={n} size="sm" /><span>{n}</span></th>
+              {m.days.map((d, i) => { const v = d.meals[n] ?? 0; return (
+                <td key={d.date} className={(d.date === today ? 'td ' : '') + (d.date > today ? 'fut' : '')} title={`${n}, ${d.date}: ${v}`}>
+                  {v > 0 && (v <= 3 ? <span className={'dots d' + v} style={{ ['--c' as string]: i }}>{Array.from({ length: v }, (_, k) => <i key={k} />)}</span> : <span className="many" style={{ ['--c' as string]: i }}>{v}</span>)}
+                </td>); })}
+              <td className="tot">{total(n)}</td>
+            </tr>))}</tbody>
+          <tfoot><tr><th scope="row" className="nm"><Icon.cart /><span>Bazar</span></th>
+            {m.days.map((d, i) => <td key={d.date} className={d.date === today ? 'td' : ''} title={d.amount ? `${d.date}: ${tk(d.amount)}` : ''}>{d.amount > 0 && <i className="spend" style={{ height: `${Math.max(10, (d.amount / max) * 100)}%`, ['--c' as string]: i }} />}</td>)}
+            <td className="tot">{tk(m.kpi.spent)}</td></tr></tfoot>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** Your share as a receipt slip. */
+function Slip({ m, mine, who, name, manager }: { m: Month; mine?: Month['settle'][number]; who?: string; name: string; manager: string }) {
   if (!name || !mine) return (
-    <Card className="c-bill bill" i={1} title="Your bill">
-      <p className="muted">{!name ? 'Your login isn’t linked to a name in the sheet yet. Ask an admin to link it in Admin → People.' : `${name} isn’t in ${m.title}’s bill.`}</p>
-    </Card>);
+    <section className="slip"><div className="slip-in"><h2>Your share</h2>
+      <p className="muted" style={{ marginTop: 8 }}>{!name ? 'Your login isn’t linked to a name in the sheet yet. Ask an admin to link it in Admin → People & logins.' : `${name} isn’t in ${m.title}’s bill.`}</p></div></section>);
   const meal = m.summary.find(s => s.name.toLowerCase() === name.toLowerCase());
   const owe = mine.total > 0.5, back = mine.total < -0.5;
-  const charges = [
-    { k: 'Rent, khala & bills', v: mine.rentUtil + mine.khala + mine.elec + mine.net + mine.due, c: '#7CC6FE' },
-    { k: `Meals · ${nf(mine.meals)} × ${tk(m.kpi.rate, 2)}`, v: meal?.mealCost ?? 0, c: 'var(--coral)' },
+  const lines: [string, number][] = [
+    ['Rent and utilities', mine.rentUtil], ['Khala', mine.khala], ['Electricity', mine.elec], ['Internet', mine.net], ...(mine.due ? [['Due from before', mine.due] as [string, number]] : []),
+    [`Meals, ${nf(mine.meals)} × ${tk(m.kpi.rate, 2)}`, meal?.mealCost ?? 0],
   ];
-  const credits = [
-    { k: 'Bazar you paid', v: mine.bazar, c: 'var(--mint)' },
-    { k: 'Already paid', v: mine.paid, c: 'var(--amber)' },
-  ];
-  const tot = charges.reduce((a, x) => a + x.v, 0) || 1;
+  const minus: [string, number][] = [['Bazar you paid for', mine.bazar], ['Already paid', mine.paid]];
   return (
-    <section className="card bill c-bill" style={{ ['--i' as string]: 1 }}>
-      <div className="card-h"><h2>Your bill</h2><span className="badge">{mine.name}</span></div>
-      <div className={'amount ' + (owe ? 'neg' : back ? 'pos' : '')}><Money value={Math.abs(mine.total)} /></div>
-      <div className="to">
-        {owe ? <><Avatar name={manager} size="sm" />Send to {manager}</> : back ? <><Avatar name={manager} size="sm" />{manager} pays you back</> : <><Icon.check />All settled</>}
+    <section className="slip" aria-label="Your share">
+      <div className="slip-in">
+        <div className="slip-h"><h2>Your share</h2><span className="muted small">{m.title}</span></div>
+        <dl className="slip-l">
+          {lines.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{tk(v)}</dd></div>)}
+          {minus.filter(([, v]) => v).map(([k, v]) => <div key={k} className="minus"><dt>{k}</dt><dd>−{tk(v)}</dd></div>)}
+        </dl>
+        <div className={'slip-t ' + (owe ? 'neg' : back ? 'pos' : '')}>
+          <span>{owe ? `Send to ${manager}` : back ? `${manager} pays you back` : 'All settled'}</span>
+          <b><Money value={Math.abs(mine.total)} /></b>
+        </div>
+        {who && <p className="muted small slip-f">The sheet says: {who.replace(/^[➜⬅]\s*/, '')}</p>}
       </div>
-      <div className="stackbar" aria-hidden="true">{charges.map(x => <i key={x.k} style={{ width: `${(x.v / tot) * 100}%`, background: x.c }} />)}</div>
-      <div className="keys">
-        {charges.map(x => <div className="key" key={x.k}><span><i style={{ background: x.c }} />{x.k}</span><b className="num">{tk(x.v)}</b></div>)}
-        {credits.map(x => <div className="key" key={x.k}><span><i style={{ background: x.c }} />{x.k}</span><b className="num">−{tk(x.v)}</b></div>)}
-      </div>
-      {who && <p className="muted small" style={{ marginTop: 10 }}>From the sheet: {who.replace(/^[➜⬅]\s*/, '')}</p>}
     </section>
   );
 }

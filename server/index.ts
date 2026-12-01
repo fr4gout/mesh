@@ -386,7 +386,7 @@ async function backup(force = false) {
 }
 
 // ---------------------------------------------------------------- static files
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon' };
 function serveStatic(req: IncomingMessage, res: ServerResponse, url: URL) {
   if (!existsSync(DIST)) { res.writeHead(500, { 'content-type': 'text/plain' }); return res.end('The app is not built yet. Run: npm run build'); }
   let p = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
