@@ -427,3 +427,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--m
 /* native date and month pickers follow the theme too */
 input[type=date], input[type=month] { color-scheme: inherit; }
 ::-webkit-calendar-picker-indicator { cursor: pointer; opacity: .65; }
+
+/* password box with a Show button */
+.pw { position: relative; display: block; }
+.pw input { padding-right: 70px; }
+.pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); min-height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--mint); font-size: 13px; font-weight: 600; cursor: pointer; }
+.pw-eye:hover { background: var(--mint-t); }

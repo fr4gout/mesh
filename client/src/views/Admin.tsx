@@ -18,6 +18,12 @@ export function Admin() {
   );
 }
 
+// Phones capitalise and autocorrect normal text boxes ("rifat123" becomes "Rifat123"), and browsers
+// autofill the admin's own saved login. Usernames and passwords typed here must stay exactly as typed.
+const PLAIN = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false, autoComplete: 'off', 'data-lpignore': 'true' } as const;
+const creds = (m: { username: string; password: string }, url?: string) =>
+  `Mesh login (New House)\n${url ? `Open: ${url}\n` : ''}Username: ${m.username}\nPassword: ${m.password}`;
+
 function People() {
   const { me, boot } = useApp();
   const toast = useToast();
@@ -25,16 +31,23 @@ function People() {
   const sheetNames = boot.settings.members.map(m => m.name).filter(Boolean);
   const [f, setF] = useState({ username: '', display: '', member: '', role: 'member', password: '' });
   const [reset, setReset] = useState<Record<number, string>>({});
+  const [made, setMade] = useState<{ who: string; username: string; password: string } | null>(null);
   if (!users.data) return <Skeleton h={300} />;
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    try { await api('/api/users', 'POST', f); toast(`Login made for ${f.display || f.username}. Tell them the password; they'll pick their own.`); setF({ username: '', display: '', member: '', role: 'member', password: '' }); users.reload(); }
+    try { await api('/api/users', 'POST', f); setMade({ who: f.display || f.username, username: f.username.trim(), password: f.password.trim() }); toast(`Login made for ${f.display || f.username}`); setF({ username: '', display: '', member: '', role: 'member', password: '' }); users.reload(); }
     catch (x) { toast((x as Error).message, true); }
   };
-  const patch = async (u: UserRow, body: object, msg: string) => { try { await api(`/api/users/${u.id}`, 'PATCH', body); toast(msg); users.reload(); } catch (x) { toast((x as Error).message, true); } };
+  const patch = async (u: UserRow, body: object, msg: string) => { try { await api(`/api/users/${u.id}`, 'PATCH', body); toast(msg); if ('password' in body) setMade({ who: u.display, username: u.username, password: String((body as { password: string }).password).trim() }); users.reload(); } catch (x) { toast((x as Error).message, true); } };
   const del = async (u: UserRow) => { try { await api(`/api/users/${u.id}`, 'DELETE'); toast(`${u.display} removed`); users.reload(); } catch (x) { toast((x as Error).message, true); } };
   return (
     <div className="grid">
+      {made && <Card title={`Send this to ${made.who}`} className="span">
+        <p className="muted" style={{ marginBottom: 12 }}>Exactly as typed, small and capital letters matter. They'll be asked to pick their own password after logging in.</p>
+        <div className="email-box"><code style={{ whiteSpace: 'pre-wrap' }}>{creds(made, boot.lan?.[0])}</code>
+          <button className="btn ghost sm" onClick={() => navigator.clipboard?.writeText(creds(made, boot.lan?.[0])).then(() => toast('Copied. Paste it in Messenger or WhatsApp.'), () => toast('Select the text and copy it', true))}>Copy</button></div>
+        <div className="acts"><button className="btn ghost sm" onClick={() => setMade(null)}>Done</button></div>
+      </Card>}
       <Card title="Who can open the app" className="span">
         <div className="list">{users.data.map(u => (
           <div className="entry" key={u.id} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}>
@@ -46,7 +59,7 @@ function People() {
             </div>
             <div className="acts" style={{ flexWrap: 'wrap' }}>
               {u.id !== me.id && <button className="btn ghost sm" onClick={() => patch(u, { role: u.role === 'admin' ? 'member' : 'admin' }, u.role === 'admin' ? 'Now a member' : 'Now an admin')}>{u.role === 'admin' ? 'Make member' : 'Make admin'}</button>}
-              <input aria-label={`New password for ${u.display}`} placeholder="new password" value={reset[u.id] ?? ''} onChange={e => setReset({ ...reset, [u.id]: e.target.value })} style={{ width: '9.5em', minHeight: 36, padding: '4px 10px', fontSize: 14 }} />
+              <input {...PLAIN} aria-label={`New password for ${u.display}`} placeholder="new password" value={reset[u.id] ?? ''} onChange={e => setReset({ ...reset, [u.id]: e.target.value })} style={{ width: '9.5em', minHeight: 36, padding: '4px 10px', fontSize: 14 }} />
               <button className="btn ghost sm" disabled={(reset[u.id] ?? '').length < 6} onClick={() => { patch(u, { password: reset[u.id] }, 'Password reset'); setReset({ ...reset, [u.id]: '' }); }}>Reset</button>
               {u.id !== me.id && <ConfirmButton onConfirm={() => del(u)}>Remove</ConfirmButton>}
             </div>
@@ -55,14 +68,14 @@ function People() {
       <Card title="Add a housemate" className="margin ruled">
         <form className="form" onSubmit={add}>
           <div className="row">
-            <label className="f">Username<input id="nu-user" autoCapitalize="none" value={f.username} onChange={e => setF({ ...f, username: e.target.value })} required placeholder="rifat" /></label>
+            <label className="f">Username<input id="nu-user" {...PLAIN} value={f.username} onChange={e => setF({ ...f, username: e.target.value })} required placeholder="rifat" /></label>
             <label className="f">Display name<input id="nu-display" value={f.display} onChange={e => setF({ ...f, display: e.target.value })} placeholder="Rifat vai" /></label>
           </div>
           <div className="row">
             <label className="f">Name in the sheet<Select id="nu-member" value={f.member} onChange={v => setF({ ...f, member: v })} options={[{ value: '', label: 'none' }, ...sheetNames]} /></label>
             <label className="f">Role<Select id="nu-role" value={f.role} onChange={v => setF({ ...f, role: v })} options={[{ value: 'member', label: 'Member' }, { value: 'admin', label: 'Admin' }]} /></label>
           </div>
-          <label className="f">First password (they change it)<input id="nu-pass" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} required minLength={6} /></label>
+          <label className="f">First password (they change it)<input id="nu-pass" {...PLAIN} value={f.password} onChange={e => setF({ ...f, password: e.target.value })} required minLength={6} /></label>
           <button className="btn"><Icon.plus />Add login</button>
         </form>
       </Card>

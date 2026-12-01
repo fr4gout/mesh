@@ -8,7 +8,7 @@ function Shell({ children }: { children: ReactNode }) {
 }
 
 export function Login({ onDone }: { onDone: () => void }) {
-  const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
+  const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [show, setShow] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('');
     try { await api('/api/login', 'POST', { username: u, password: p }); onDone(); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
@@ -19,7 +19,7 @@ export function Login({ onDone }: { onDone: () => void }) {
       <p className="muted" style={{ marginBottom: 20 }}>{HOUSE}'s meals, bazar and bills. Log in with the name your admin gave you.</p>
       <form className="form" onSubmit={submit}>
         <label className="f">Username<input id="login-user" autoComplete="username" autoCapitalize="none" value={u} onChange={e => setU(e.target.value)} required /></label>
-        <label className="f">Password<input id="login-pass" type="password" autoComplete="current-password" value={p} onChange={e => setP(e.target.value)} required /></label>
+        <label className="f">Password<span className="pw"><input id="login-pass" type={show ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={p} onChange={e => setP(e.target.value)} required /><button type="button" className="pw-eye" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'}>{show ? 'Hide' : 'Show'}</button></span></label>
         <div className="hint bad" role="alert">{err}</div>
         <button className="btn" disabled={busy}>{busy ? 'Opening…' : 'Log in'}</button>
       </form>
@@ -63,7 +63,7 @@ export function Account({ onLogout, forced, onChanged }: { onLogout: () => void;
         <section className="card">
           <h2 style={{ marginBottom: 14 }}>Change password</h2>
           <form className="form" onSubmit={submit}>
-            <label className="f">{forced ? 'Password your admin gave you' : 'Current password'}<input id="pw-cur" type="password" autoComplete="current-password" value={cur} onChange={e => setCur(e.target.value)} required /></label>
+            <label className="f">{forced ? 'Password your admin gave you' : 'Current password'}<input id="pw-cur" type="password" autoComplete={forced ? 'off' : 'current-password'} autoCapitalize="none" value={cur} onChange={e => setCur(e.target.value)} required /></label>
             <label className="f">New password (6+ characters)<input id="pw-next" type="password" autoComplete="new-password" value={next} onChange={e => setNext(e.target.value)} required minLength={6} /></label>
             <div className="hint bad" role="alert">{err}</div>
             <button className="btn">Save new password</button>
