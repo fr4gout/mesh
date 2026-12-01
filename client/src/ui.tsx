@@ -33,13 +33,13 @@ export function Logo({ size = 36 }: { size?: number }) {
   return (
     <svg className="logo" viewBox="0 0 64 64" width={size} height={size} aria-hidden="true">
       <defs>
-        <linearGradient id={bg} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#16523E" /><stop offset="1" stopColor="#08201A" /></linearGradient>
-        <linearGradient id={mg} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#E9FFF4" /><stop offset="1" stopColor="#3DDC97" /></linearGradient>
+        <linearGradient id={bg} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#2A2A2A" /><stop offset="1" stopColor="#050505" /></linearGradient>
+        <linearGradient id={mg} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#FFFFFF" /><stop offset="1" stopColor="#BDBDBD" /></linearGradient>
       </defs>
       <rect width="64" height="64" rx="13" fill={`url(#${bg})`} />
-      <rect x=".75" y=".75" width="62.5" height="62.5" rx="12.25" fill="none" stroke="#3DDC97" strokeOpacity=".28" strokeWidth="1.5" />
+      <rect x=".75" y=".75" width="62.5" height="62.5" rx="12.25" fill="none" stroke="#FFFFFF" strokeOpacity=".16" strokeWidth="1.5" />
       <path d="M14 46V27l11-10 7 6.5 7-6.5 11 10v19" fill="none" stroke={`url(#${mg})`} strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="32" cy="36" r="4.6" fill="#F5C26B" />
+      <circle cx="32" cy="36" r="4.6" fill="#FFFFFF" />
       <path d="M32 23.5V31" stroke={`url(#${mg})`} strokeWidth="3" strokeLinecap="round" opacity=".7" />
     </svg>
   );
@@ -60,7 +60,7 @@ export function MeshBg({ className = 'watermark' }: { className?: string }) {
   );
 }
 
-const HUES = ['#3DDC97', '#7CC6FE', '#F5C26B', '#FF9F8A', '#B9A6FF', '#5FE0D2', '#F7A8D4', '#C8E07A'];
+const HUES = ['light-dark(#1A1A1A, #EDEDED)', 'light-dark(#3D3D3D, #CFCFCF)', 'light-dark(#5C5C5C, #B0B0B0)', 'light-dark(#7A7A7A, #929292)', 'light-dark(#2B2B2B, #DEDEDE)', 'light-dark(#4D4D4D, #BFBFBF)', 'light-dark(#6B6B6B, #A1A1A1)', 'light-dark(#888888, #828282)'];
 export function Avatar({ name, size = '' }: { name: string; size?: '' | 'sm' | 'lg' }) {
   const n = name.trim() || '?';
   let h = 0; for (const ch of n.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;

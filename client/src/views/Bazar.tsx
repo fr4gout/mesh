@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
 import { api, calc, dayOf, longDate, terms, tk, todayIso, weekday, type Day } from '../lib.ts';
-import { Avatar, Card, Money, Select, Sheet, Skeleton, useToast } from '../ui.tsx';
+import { Avatar, Select, Sheet, Skeleton, useToast } from '../ui.tsx';
 
-export function AmountField({ id, value, onChange, label = 'Amount (৳)', placeholder = 'e.g. 130+1500+110' }: { id: string; value: string; onChange: (v: string) => void; label?: string; placeholder?: string }) {
+export function AmountField({ id, value, onChange, label = 'Amount (৳)', placeholder = 'e.g. 130+1500+110', big = false }: { id: string; value: string; onChange: (v: string) => void; label?: string; placeholder?: string; big?: boolean }) {
   const v = calc(value);
   return (
-    <label className="f">{label}
+    <label className={'f' + (big ? ' big-amt' : '')}>{label}
       <input id={id} inputMode="text" value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} required autoComplete="off" />
       <span className={'hint' + (value && Number.isNaN(v) ? ' bad' : '')}>{!value ? 'Sums work too, like 130+1500+110' : Number.isNaN(v) ? 'That doesn\'t look like an amount' : `= ${tk(v, v % 1 ? 2 : 0)}`}</span>
     </label>
@@ -37,38 +37,45 @@ export function Bazar() {
     catch (x) { toast((x as Error).message, true); } finally { setBusy(false); }
   };
 
+  const trips = list.filter(d => d.amount);
+  const biggest = trips.reduce<Day | null>((x, d) => (!x || d.amount > x.amount ? d : x), null);
   return (
     <>
       <div className="head">
-        <div><h1>Bazar</h1><p className="sub">{list.length} bazar days · <Money value={month.kpi.spent} /> spent</p></div>
+        <div><h1>Bazar</h1><p className="sub">{tk(month.kpi.spent)} spent over {trips.length} {trips.length === 1 ? 'trip' : 'trips'} this month.</p></div>
       </div>
       <ReadOnlyNote />
-      <div className="grid">
-        {canWrite && <Card title="Add a bazar trip" className="margin ruled">
+      <div className={'bz' + (canWrite ? '' : ' solo')}>
+        {canWrite && <section className="bz-form">
+          <h2>New bazar trip</h2>
           <form className="form" onSubmit={add}>
-            <div className="row">
-              <label className="f">Day<Select id="bz-date" value={theDate} onChange={setDate} options={month.days.map(d => ({ value: d.date, label: `${dayOf(d.date)} ${weekday(d.date)}${d.date === t ? ' · today' : ''}` }))} /></label>
-              <AmountField id="bz-amt" value={expr} onChange={setExpr} />
-            </div>
-            <div><span className="muted small" style={{ fontWeight: 700 }}>Who went</span><div style={{ marginTop: 6 }}><Chips all={month.members} value={shop} onChange={setShop} /></div></div>
-            <label className="f">What was bought (optional)<input id="bz-desc" value={desc} onChange={e => setDesc(e.target.value)} placeholder="chal 5kg, murgi 3kg" /></label>
-            <button className="btn" disabled={busy || !expr}>{busy ? 'Saving…' : 'Add to the sheet'}</button>
+            <AmountField id="bz-amt" value={expr} onChange={setExpr} big placeholder="0" />
+            <label className="f">Day<Select id="bz-date" value={theDate} onChange={setDate} options={month.days.map(d => ({ value: d.date, label: `${dayOf(d.date)} ${weekday(d.date)}${d.date === t ? ', today' : ''}` }))} /></label>
+            <div className="f"><span>Who went</span><Chips all={month.members} value={shop} onChange={setShop} /></div>
+            <label className="f">What was bought<input id="bz-desc" value={desc} onChange={e => setDesc(e.target.value)} placeholder="chal 5kg, murgi 3kg (optional)" /></label>
+            <button className="btn wide" disabled={busy || !expr}>{busy ? 'Saving…' : 'Add to the sheet'}</button>
             <p className="muted small">A second trip on the same day is added to that day's sum, the way you write it in the sheet. Who paid goes in Payments.</p>
           </form>
-        </Card>}
+        </section>}
 
-        <Card title="Bazar days" className={canWrite ? '' : 'span'} aside={<span className="badge">{tk(month.kpi.spent)}</span>}>
-          {list.length ? <div className="list stagger">{list.map((d, i) => (
-            <div className="entry" key={d.date} style={{ ['--i' as string]: Math.min(i, 12) }}>
+        <section className="bz-list">
+          <div className="bz-stats">
+            <div><span>Spent</span><b>{tk(month.kpi.spent)}</b></div>
+            <div><span>Trips</span><b>{trips.length}</b></div>
+            <div><span>Average trip</span><b>{tk(trips.length ? month.kpi.spent / trips.length : 0)}</b></div>
+            <div><span>Biggest day</span><b>{biggest ? `${dayOf(biggest.date)} ${weekday(biggest.date)}` : '–'}</b></div>
+          </div>
+          {list.length ? <ul className="trips">{list.map(d => (
+            <li className="trip" key={d.date}>
               <div className="date-tag">{dayOf(d.date)}<small>{d.day}</small></div>
-              <div>
-                <b style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>{d.shoppers.map(x => <Avatar key={x} name={x} size="sm" />)}{d.shoppers.join(', ') || 'Bazar'}</b>{d.investor && <span className="muted small"> · paid by {d.investor}</span>}
+              <div className="trip-mid">
+                <div className="trip-who">{d.shoppers.length ? d.shoppers.map(x => <span key={x} className="trip-p"><Avatar name={x} size="sm" />{x}</span>) : <b>Bazar</b>}{d.investor && <span className="muted small">paid by {d.investor}</span>}</div>
                 {d.desc && <div className="muted small">{d.desc}</div>}
                 {terms(d.expr).length > 1 && <div className="sum-chips">{terms(d.expr).map((x, j) => <span key={j}>{x}</span>)}</div>}
               </div>
-              <div><div className="amt">{tk(d.amount)}</div>{isAdmin && <div className="acts"><button className="btn ghost sm" onClick={() => setEdit(d)}>Edit</button></div>}</div>
-            </div>))}</div> : <p className="empty">No bazar yet. The first trip you add shows up here and in the sheet.</p>}
-        </Card>
+              <div className="trip-end"><b>{tk(d.amount)}</b>{isAdmin && <button className="btn ghost sm" onClick={() => setEdit(d)}>Edit</button>}</div>
+            </li>))}</ul> : <p className="empty">No bazar yet. Add the first trip and it shows up here and in the sheet.</p>}
+        </section>
       </div>
       <Sheet open={!!edit} onClose={() => setEdit(null)} label="Edit bazar day">
         {edit && <EditDay d={edit} all={month.members} onDone={async () => { setEdit(null); await reloadMonth(); }} title={title} />}

@@ -189,22 +189,39 @@ export function Balance({ rows, me }: { rows: { name: string; v: number }[]; me?
 }
 
 export function WhoPays({ who, me, manager }: { who: Month['who']; me?: string; manager?: string }) {
-  if (!who.length) return <p className="empty">Nothing to settle.</p>;
+  if (!who.length) return <p className="empty">Nothing to settle yet.</p>;
   const mgr = (manager ?? '').toLowerCase();
+  const isMgr = (w: Month['who'][number]) => w.name.toLowerCase() === mgr || /^Manager/.test(w.text);
+  const boss = who.find(isMgr);
+  const rest = who.filter(w => !isMgr(w));
+  const collect = rest.filter(w => w.amount > 0.5).reduce((a, w) => a + w.amount, 0);
+  const max = Math.max(1, ...rest.map(w => Math.abs(w.amount)));
+  const name = boss?.name || manager || 'Manager';
   return (
-    <div className="xfers">{who.map(w => {
-      const settled = Math.abs(w.amount) < 1;
-      const isMgr = w.name.toLowerCase() === mgr || /^Manager/.test(w.text);
-      const owes = !settled && !isMgr && w.amount > 0;
-      const isMe = me && w.name.toLowerCase() === me.toLowerCase();
-      return (
-        <div key={w.name} className={'xfer' + (isMe ? ' me' : '')}>
-          <Avatar name={w.name} />
-          <div><div className="t">{w.name}{isMe && <span className="muted small"> · you</span>}</div>
-            <div className="d">{settled ? 'Nothing to pay' : isMgr ? 'Manager · holds the house money' : owes ? `Sends to ${manager || 'manager'}` : `Gets back from ${manager || 'manager'}`}</div></div>
-          {settled ? <span className="settled"><Icon.check />Settled</span>
-            : <span className={'amt ' + (isMgr ? 'muted' : owes ? 'neg' : 'pos')}>{owes ? '−' : isMgr ? '' : '+'}{tk(Math.abs(w.amount))}</span>}
-        </div>);
-    })}</div>
+    <div className="pay">
+      <div className="pay-boss">
+        <Avatar name={name} size="lg" />
+        <div><b>{name} collects</b><span className="muted small">Holds the house money and pays the bills</span></div>
+        <span className="pay-sum">{tk(collect)}</span>
+      </div>
+      <ul className="pay-list">{rest.map(w => {
+        const settled = Math.abs(w.amount) < 1;
+        const owes = !settled && w.amount > 0;
+        const isMe = !!me && w.name.toLowerCase() === me.toLowerCase();
+        return (
+          <li key={w.name} className={'pay-row' + (isMe ? ' me' : '')}>
+            <Avatar name={w.name} />
+            <div className="pay-mid">
+              <div className="pay-n"><b>{w.name}</b>{isMe && <em className="you">you</em>}</div>
+              <div className="pay-bar"><i className={owes ? 'out' : 'in'} style={{ width: settled ? 0 : `${Math.max(4, (Math.abs(w.amount) / max) * 100)}%` }} /></div>
+            </div>
+            <div className="pay-amt">
+              {settled ? <span className="settled"><Icon.check />Settled</span> : <>
+                <b className={owes ? 'neg' : 'pos'}>{tk(Math.abs(w.amount))}</b>
+                <span className="muted small">{owes ? `to ${name}` : `back from ${name}`}</span></>}
+            </div>
+          </li>);
+      })}</ul>
+    </div>
   );
 }

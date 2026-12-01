@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
-import { api, calc, dayOf, nf, tk, todayIso, weekday, type Payment } from '../lib.ts';
-import { Avatar, Card, ConfirmButton, Money, Select, Sheet, Skeleton, useToast } from '../ui.tsx';
+import { api, calc, dayOf, tk, todayIso, weekday, type Payment } from '../lib.ts';
+import { Avatar, ConfirmButton, Select, Sheet, Skeleton, useToast } from '../ui.tsx';
 import { AmountField } from './Bazar.tsx';
 
 type Draft = { date: string; member: string; expr: string; type: string; method: string; note: string };
@@ -17,32 +17,53 @@ export function MoneyView() {
   const total = pays.reduce((a, p) => a + p.amount, 0);
   const del = async (p: Payment) => { try { await api(`/api/payments/${p.row}`, 'DELETE'); toast('Payment removed from the sheet'); await Promise.all([reloadPays(), reloadMonth()]); } catch (x) { toast((x as Error).message, true); } };
 
+  const typeTotal = (t: string) => pays.filter(p => p.type === t).reduce((a, p) => a + p.amount, 0);
+  const shown = types.filter((t, i) => i < 3 || typeTotal(t));
   return (
     <>
-      <div className="head"><div><h1>Payments</h1><p className="sub">{list.length} payments · <Money value={total} /> this month</p></div></div>
+      <div className="head"><div><h1>Payments</h1><p className="sub">{tk(total)} paid in across {list.length} {list.length === 1 ? 'payment' : 'payments'} this month.</p></div></div>
       <ReadOnlyNote />
-      <div className="grid">
-        {canWrite && <Card title="Add a payment" className="margin ruled">
-          <PayForm key="new" initial={{ date: month.days.some(d => d.date === todayIso()) ? todayIso() : month.days[month.days.length - 1]?.date ?? '', member: me.member || month.members[0], expr: '', type: 'Bazar', method: '', note: '' }}
-            onSaved={async () => { await Promise.all([reloadPays(), reloadMonth()]); }} />
-        </Card>}
-        <Card title="Paid in this month">
-          <div className="scroll"><table className="stack">
-            <thead><tr><th>Member</th>{types.slice(0, 3).map(t => <th key={t}>{t}</th>)}</tr></thead>
-            <tbody>{month.members.map(n => <tr key={n}><td>{n}</td>{types.slice(0, 3).map(t => <td key={t}>{nf(by(n, t))}</td>)}</tr>)}</tbody>
-            <tfoot><tr><td>Total</td>{types.slice(0, 3).map(t => <td key={t}>{nf(pays.filter(p => p.type === t).reduce((a, p) => a + p.amount, 0))}</td>)}</tr></tfoot>
-          </table></div>
+      <div className="bz">
+        <div className="stack-col">
+          {canWrite && <section className="bz-form">
+            <h2>New payment</h2>
+            <PayForm key="new" initial={{ date: month.days.some(d => d.date === todayIso()) ? todayIso() : month.days[month.days.length - 1]?.date ?? '', member: me.member || month.members[0], expr: '', type: 'Bazar', method: '', note: '' }}
+              onSaved={async () => { await Promise.all([reloadPays(), reloadMonth()]); }} />
+          </section>}
           <Bkash rate={boot.settings.bkash} />
-        </Card>
-        <Card title="All payments" className="span ruled margin">
-          {list.length ? <div className="list stagger">{list.map((p, i) => (
-            <div className="entry" key={p.row} style={{ ['--i' as string]: Math.min(i, 12) }}>
-              <Avatar name={p.member} size="lg" />
-              <div><b>{p.member}</b> <span className={'badge' + (p.type === 'Bazar' ? ' mint' : '')}>{p.type}</span><div className="muted small">{dayOf(p.date)} {weekday(p.date)}{p.method ? ` · ${p.method}` : ''}{p.note ? ` · ${p.note}` : ''}</div></div>
-              <div><div className={'amt' + (p.amount < 0 ? ' neg' : '')}>{tk(p.amount)}</div>
-                {isAdmin && <div className="acts"><button className="btn ghost sm" onClick={() => setEdit(p)}>Edit</button><ConfirmButton onConfirm={() => del(p)}>Delete</ConfirmButton></div>}</div>
-            </div>))}</div> : <p className="empty">No payments yet this month.</p>}
-        </Card>
+        </div>
+
+        <section className="bz-list">
+          <div className="bz-stats">
+            <div><span>Paid in</span><b>{tk(total)}</b></div>
+            {shown.slice(0, 3).map(t => <div key={t}><span>{t}</span><b>{tk(typeTotal(t))}</b></div>)}
+          </div>
+
+          <div className="plain-h" style={{ marginTop: 26 }}><h2>By person</h2></div>
+          <ul className="people">{month.members.map(n => {
+            const all = pays.filter(p => p.member === n).reduce((a, p) => a + p.amount, 0);
+            const isMe = n.toLowerCase() === me.member.toLowerCase();
+            return (
+              <li key={n} className={'person' + (isMe ? ' me' : '')}>
+                <Avatar name={n} />
+                <div className="person-mid"><div className="pay-n"><b>{n}</b>{isMe && <em className="you">you</em>}</div>
+                  <div className="muted small">{shown.filter(t => by(n, t)).map(t => `${t} ${tk(by(n, t))}`).join(', ') || 'Nothing paid yet'}</div></div>
+                <b className="person-amt">{tk(all)}</b>
+              </li>);
+          })}</ul>
+
+          <div className="plain-h" style={{ marginTop: 26 }}><h2>Every payment</h2><span className="muted small">Newest first</span></div>
+          {list.length ? <ul className="trips">{list.map(p => (
+            <li className="trip" key={p.row}>
+              <Avatar name={p.member} />
+              <div className="trip-mid">
+                <div className="trip-who"><b>{p.member}</b><span className={'badge' + (p.type === 'Bazar' ? ' mint' : '')}>{p.type}</span></div>
+                <div className="muted small">{dayOf(p.date)} {weekday(p.date)}{p.method ? `, ${p.method}` : ''}{p.note ? `. ${p.note}` : ''}</div>
+              </div>
+              <div className="trip-end"><b className={p.amount < 0 ? 'neg' : ''}>{tk(p.amount)}</b>
+                {isAdmin && <><button className="btn ghost sm" onClick={() => setEdit(p)}>Edit</button><ConfirmButton onConfirm={() => del(p)}>Delete</ConfirmButton></>}</div>
+            </li>))}</ul> : <p className="empty">No payments yet this month. Add the first one on the left.</p>}
+        </section>
       </div>
       <Sheet open={!!edit} onClose={() => setEdit(null)} label="Edit payment">
         {edit && <><h2 style={{ marginBottom: 14 }}>Edit payment</h2><PayForm row={edit.row} initial={{ date: edit.date, member: edit.member, expr: String(edit.amount), type: edit.type, method: edit.method, note: edit.note }} onSaved={async () => { setEdit(null); await Promise.all([reloadPays(), reloadMonth()]); }} /></>}
@@ -71,19 +92,17 @@ function PayForm({ initial, onSaved, row }: { initial: Draft; onSaved: () => Pro
   };
   return (
     <form className="form" onSubmit={submit}>
+      <AmountField id={'pay-amt' + (row ?? '')} value={f.expr} onChange={set('expr')} placeholder="0" big />
       <div className="row">
         <label className="f">Date<input id={'pay-date' + (row ?? '')} type="date" value={f.date} onChange={e => set('date')(e.target.value)} required min={isAdmin ? undefined : month?.days[0]?.date} max={isAdmin ? undefined : month?.days[month.days.length - 1]?.date} /></label>
         <label className="f">Who paid<Select id={'pay-member' + (row ?? '')} value={f.member} disabled={!isAdmin} onChange={set('member')} options={(isAdmin ? month?.members ?? [] : [me.member]).map(n => ({ value: n, label: <span className="opt-av"><Avatar name={n} size="sm" />{n}</span> }))} /></label>
       </div>
       <div className="row">
-        <AmountField id={'pay-amt' + (row ?? '')} value={f.expr} onChange={set('expr')} placeholder="e.g. 500 or 2670+80" />
         <label className="f">For<Select id={'pay-type' + (row ?? '')} value={f.type} onChange={set('type')} options={types} /></label>
-      </div>
-      <div className="row">
         <label className="f">Method<Select id={'pay-method' + (row ?? '')} value={f.method} onChange={set('method')} options={[{ value: '', label: '—' }, ...methods]} /></label>
-        <label className="f">Note<input id={'pay-note' + (row ?? '')} value={f.note} onChange={e => set('note')(e.target.value)} placeholder="optional" /></label>
       </div>
-      <button className="btn" disabled={busy || !f.expr}>{busy ? 'Saving…' : row ? 'Save changes' : 'Add payment'}</button>
+      <label className="f">Note<input id={'pay-note' + (row ?? '')} value={f.note} onChange={e => set('note')(e.target.value)} placeholder="optional" /></label>
+      <button className="btn wide" disabled={busy || !f.expr}>{busy ? 'Saving…' : row ? 'Save changes' : 'Add payment'}</button>
       {!row && <p className="muted small">Bazar counts as bazar money paid in. House Bill counts as “already paid” in Settle up.</p>}
     </form>
   );
@@ -94,12 +113,10 @@ function Bkash({ rate }: { rate: number }) {
   const n = calc(v) || 0;
   const up = (x: number) => (x >= 0 ? Math.ceil(x - 1e-9) : -Math.ceil(-x - 1e-9));
   return (
-    <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px dashed var(--line)' }}>
-      <h3 style={{ marginBottom: 8 }}>bKash cash-out ({(rate * 100).toFixed(3)}%)</h3>
-      <div className="row">
-        <label className="f">Money<input id="bk-in" inputMode="decimal" value={v} onChange={e => setV(e.target.value)} /></label>
-        <div className="small" style={{ alignSelf: 'end', paddingBottom: 6 }}>Send with charge <b className="num">{tk(up(n + n * rate))}</b><br />Cash after charge <b className="num">{tk(up(n - n * rate))}</b></div>
-      </div>
-    </div>
+    <section className="bk">
+      <div className="bk-h"><h2>bKash cash-out</h2><span className="muted small">{(rate * 100).toFixed(3)}% charge</span></div>
+      <label className="f">Amount<input id="bk-in" inputMode="decimal" value={v} onChange={e => setV(e.target.value)} /></label>
+      <dl className="bk-out"><div><dt>Send with charge</dt><dd>{tk(up(n + n * rate))}</dd></div><div><dt>Cash after charge</dt><dd>{tk(up(n - n * rate))}</dd></div></dl>
+    </section>
   );
 }
