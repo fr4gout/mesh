@@ -494,11 +494,11 @@ input:focus, select:focus, textarea:focus { background: var(--sheet); }
 tr.me td, .xfer.me { background: var(--amber-t); }
 
 /* ---------------------------------------------------------------- Today */
-.today { display: grid; gap: 28px 36px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "quick" "slip" "chart" "who" "bazar"; }
+.home { display: grid; gap: 28px 36px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "quick" "slip" "chart" "who" "bazar"; }
 .hero { grid-area: hero; } .quick { grid-area: quick; } .slip { grid-area: slip; } .wall { grid-area: chart; } .who-sec { grid-area: who; } .bazar-sec { grid-area: bazar; }
 @media (min-width: 1100px) {
-  .today { grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); grid-template-areas: "hero slip" "quick slip" "chart chart" "who bazar"; align-items: start; }
-  .today:not(:has(.quick)) { grid-template-areas: "hero slip" "chart chart" "who bazar"; }
+  .home { grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); grid-template-areas: "hero slip" "quick slip" "chart chart" "who bazar"; align-items: start; }
+  .home:not(:has(.quick)) { grid-template-areas: "hero slip" "chart chart" "who bazar"; }
 }
 
 /* hero: the meal rate on a signboard over a faint jali lattice */
@@ -586,7 +586,7 @@ tr.me td, .xfer.me { background: var(--amber-t); }
 .date-tag { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; }
 
 @media (max-width: 900px) {
-  .today { gap: 22px; }
+  .home { gap: 22px; }
   .rate .fig { font-size: clamp(52px, 16vw, 72px); }
   .rate .per { font-size: 16px; flex-basis: 100%; }
   .hero-sub { font-size: 15px; }
@@ -598,5 +598,43 @@ tr.me td, .xfer.me { background: var(--amber-t); }
   .wc { min-width: calc(112px + var(--n) * 30px + 60px); }
 }
 @media (prefers-reduced-motion: reduce) { .slip { animation: none; } }
-.days { scroll-padding-inline: 2px; padding-left: 2px; }
-.days button { scroll-snap-align: start; }
+/* ---------------------------------------------------------------- alignment pass */
+.days { scroll-padding-inline: 2px; padding: 2px 2px 14px; margin-bottom: 4px; }
+.days button { scroll-snap-align: start; transform: none !important; }
+/* on a computer the whole month fits: two even rows that line up with the cards below */
+@media (min-width: 901px) {
+  .days { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); gap: 6px; overflow: visible; padding: 0 0 18px; }
+  .days button { width: auto; padding: 8px 0; }
+}
+.grid { align-items: stretch; gap: 20px; }
+.grid > .card { display: flex; flex-direction: column; }
+.card { padding: 20px 22px; }
+.card-h { min-height: 28px; margin-bottom: 14px; }
+.card-h h2 { font-size: 16px; }
+.head { margin-bottom: 24px; align-items: flex-end; }
+.head .sub { margin-top: 6px; }
+.heat i.sel { outline: 0; box-shadow: inset 0 0 0 2px var(--marigold); }
+.heat .hr { grid-template-columns: 7.5em repeat(var(--n), minmax(0, 1fr)); }
+.step { grid-template-columns: minmax(0, 1fr) 44px 2.6em 44px; gap: 8px; padding: 9px 0; }
+.round { width: 44px; height: 44px; }
+.step .n { font-size: 24px; }
+.acts { align-items: center; }
+.entry { gap: 4px 14px; }
+.list .entry:first-child { padding-top: 4px; }
+th, td { padding: 11px 12px; }
+th:first-child, td:first-child { padding-left: 0; }
+th:last-child, td:last-child { padding-right: 0; }
+.wc th:first-child, .wc td:first-child, .wc th:last-child, .wc td:last-child { padding-left: 0; padding-right: 0; }
+.wc .nm { padding: 0 12px 0 20px !important; } .wc .tot { padding-right: 20px !important; }
+@media (max-width: 900px) { .wc .nm { padding-left: 14px !important; } }
+
+.hero { overflow: clip; overflow-clip-margin: 40px; }
+@media (max-width: 900px) { .hero::before { inset: -20px 0 -10px -14px; } }
+.user-row { grid-template-columns: minmax(0, 1fr) auto; }
+@media (max-width: 640px) {
+  .user-row { grid-template-columns: minmax(0, 1fr); }
+  .user-row .acts { justify-content: flex-start; }
+  .stack td { padding: 4px 0 !important; }
+  .stack td::before { font-size: 13px; }
+  .stack tbody td:first-child, .stack tfoot td:first-child { padding-top: 2px !important; }
+}

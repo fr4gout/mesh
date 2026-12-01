@@ -190,3 +190,19 @@ export function Select({ id, value, onChange, options, disabled, ariaLabel, clas
     </div>
   );
 }
+
+/** On phones, wide tables (class "stack") turn into label/value rows; this copies each column
+ *  heading onto its cells so every number says what it is. Watches the page, so new rows get labels too. */
+export function useStackLabels() {
+  useEffect(() => {
+    const label = () => document.querySelectorAll<HTMLTableElement>('table.stack').forEach(t => {
+      const heads = [...t.querySelectorAll('thead th')].map(th => th.textContent?.trim() ?? '');
+      t.querySelectorAll('tbody tr, tfoot tr').forEach(tr => [...tr.children].forEach((td, i) => { if (heads[i] && td.getAttribute('data-l') !== heads[i]) td.setAttribute('data-l', heads[i]); }));
+    });
+    label();
+    let q = 0;
+    const mo = new MutationObserver(() => { cancelAnimationFrame(q); q = requestAnimationFrame(label); });
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => { mo.disconnect(); cancelAnimationFrame(q); };
+  }, []);
+}

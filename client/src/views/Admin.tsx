@@ -50,7 +50,7 @@ function People() {
       </Card>}
       <Card title="Who can open the app" className="span">
         <div className="list">{users.data.map(u => (
-          <div className="entry" key={u.id} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}>
+          <div className="entry user-row" key={u.id}>
             <div>
               <b>{u.display}</b> <span className={'badge' + (u.role === 'admin' ? ' admin' : '')}>{u.role}</span>{u.mustChange ? <span className="muted small"> · hasn't picked a password yet</span> : null}
               <div className="muted small">@{u.username} · sheet name:

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, useHash, useResource, type Boot, type Me, type Month, type Payment } from './lib.ts';
-import { Avatar, Icon, Live, Logo, Select, Sheet, ToastHost, useToast } from './ui.tsx';
+import { Avatar, Icon, Live, Logo, Select, Sheet, ToastHost, useStackLabels, useToast } from './ui.tsx';
 import { APP, HOUSE } from './brand.ts';
 import { Today } from './views/Today.tsx';
 import { Meals } from './views/Meals.tsx';
@@ -37,6 +37,7 @@ const NAV = [
 ];
 
 export function App() {
+  useStackLabels();
   const [status, setStatus] = useState<{ setup: boolean; me: Me | null; google: GoogleStatus } | null>(null);
   const [err, setErr] = useState('');
   const check = () => api<{ setup: boolean; me: Me | null; google: GoogleStatus }>('/api/status').then(s => { setStatus(s); setErr(''); }).catch(e => setErr(e.message));

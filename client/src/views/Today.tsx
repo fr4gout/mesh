@@ -8,7 +8,7 @@ import { Avatar, Card, Icon, Money, useToast } from '../ui.tsx';
 export function Today() {
   const { month, title, monthError, me, isOpen, boot } = useApp();
   if (monthError && !month) return <Card title="Couldn't read this month"><p className="muted">{monthError}</p></Card>;
-  if (!month) return <div className="today"><div className="skel" style={{ gridArea: 'hero', height: 220 }} /><div className="skel" style={{ gridArea: 'chart', height: 340 }} /></div>;
+  if (!month) return <div className="home"><div className="skel" style={{ gridArea: 'hero', height: 220 }} /><div className="skel" style={{ gridArea: 'chart', height: 340 }} /></div>;
   const m = month;
   const n = m.days.length || 30;
   const t = todayIso();
@@ -23,7 +23,7 @@ export function Today() {
   const todayRow = m.days.find(d => d.date === t);
 
   return (
-    <div className="today">
+    <div className="home">
       <header className="hero">
         <p className="hero-date">{isOpen && todayRow ? longDate(t) : m.title}</p>
         <h1 className="rate" aria-label={`${tk(m.kpi.rate, 2)} a meal`}><RateFigure v={m.kpi.rate} /><span className="per">{isOpen ? 'a meal so far' : 'a meal'}</span></h1>

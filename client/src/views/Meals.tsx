@@ -18,7 +18,7 @@ export function Meals() {
     const t = todayIso();
     setDate(d => (d && d.startsWith(month.key) ? d : month.days.some(x => x.date === t) ? t : month.days[0]?.date ?? ''));
   }, [month?.key]);
-  useEffect(() => { strip.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }, [date]);
+  useEffect(() => { strip.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' }); }, [date]);
   // drop local edits once the sheet agrees
   useEffect(() => {
     if (!month) return;
@@ -73,7 +73,7 @@ export function Meals() {
         })}
       </div>
       <div className="grid" style={{ marginTop: 6 }}>
-        <Card title={date ? longDate(date) : 'Pick a day'} className="margin ruled" aside={<span className="badge">{dayTotal} meals</span>}>
+        <Card title={date ? longDate(date) : 'Pick a day'} className="margin ruled" aside={<span className="badge">{dayTotal} {dayTotal === 1 ? 'meal' : 'meals'}</span>}>
           {members.map(n => {
             const v = count(date, n), ok = mayEdit(n);
             return (
@@ -95,7 +95,7 @@ export function Meals() {
         <Card title="The month at a glance">
           <div className="scroll">
             <div className="heat" style={{ ['--n' as string]: month.days.length, minWidth: 6.5 * 16 + month.days.length * 15 }}>
-              <div className="hr"><span /> {month.days.map(d => <span key={d.date} className="muted" style={{ textAlign: 'center', fontSize: 10 }}>{dayOf(d.date) % 5 === 0 || dayOf(d.date) === 1 ? dayOf(d.date) : ''}</span>)}</div>
+              <div className="hr"><span />{month.days.map(d => <span key={d.date} className="muted" style={{ textAlign: 'center', fontSize: 10 }}>{dayOf(d.date) % 5 === 0 || dayOf(d.date) === 1 ? dayOf(d.date) : ''}</span>)}</div>
               {members.map(n => (
                 <div className="hr" key={n}><span>{n}</span>{month.days.map(d => { const v = count(d.date, n); return <i key={d.date} data-v={Math.min(3, v)} className={d.date === date ? 'sel' : ''} title={`${n}, ${d.date}: ${v}`} onClick={() => setDate(d.date)} />; })}</div>
               ))}
