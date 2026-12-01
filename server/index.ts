@@ -4,21 +4,53 @@ import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeF
 import { join, extname, resolve, normalize } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { makeGoogle } from './google.ts';
-import { makeSheet, monthKey } from './sheet.ts';
+import { makeSheet, monthKey, type Sheet } from './sheet.ts';
 import { openDb, type User, type Role } from './db.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const confPath = process.env.NHL_CONFIG ?? join(ROOT, 'config.json');
-if (!existsSync(confPath)) { console.error(`\n  Missing ${confPath}. Copy config.example.json to config.json and fill it in (see README).\n`); process.exit(1); }
-const conf = JSON.parse(readFileSync(confPath, 'utf8')) as {
-  port?: number; sheetId: string; keyFile?: string; dataDir?: string; backupDays?: number;
-  sheetsBase?: string; driveBase?: string; tokenUrl?: string;
-};
+// First run: make config.json from the example so nothing has to be copied by hand.
+if (!existsSync(confPath)) {
+  const ex = join(ROOT, 'config.example.json');
+  writeFileSync(confPath, existsSync(ex) ? readFileSync(ex) : JSON.stringify({ port: 8080, sheetId: '', keyFile: 'google-key.json', backupDays: 30 }, null, 2));
+}
+type Conf = { port?: number; sheetId: string; keyFile?: string; dataDir?: string; backupDays?: number; sheetsBase?: string; driveBase?: string; tokenUrl?: string };
+const conf = JSON.parse(readFileSync(confPath, 'utf8')) as Conf;
+const saveConf = () => writeFileSync(confPath, JSON.stringify(conf, null, 2));
 const keyFile = resolve(ROOT, conf.keyFile ?? 'google-key.json');
-if (!existsSync(keyFile)) { console.error(`\n  Missing Google key file ${keyFile}. See README, step 2.\n`); process.exit(1); }
 const dataDir = resolve(ROOT, conf.dataDir ?? 'data');
 const db = openDb(join(dataDir, 'ledger.db'));
-const sheet = makeSheet(makeGoogle({ keyFile, sheetId: conf.sheetId, sheetsBase: conf.sheetsBase, driveBase: conf.driveBase, tokenUrl: conf.tokenUrl }));
+
+// The Google connection can be set up later from the browser, so it starts empty.
+let live: Sheet | null = null;
+const google = { email: '', error: '', months: 0, newest: '' };
+async function connect(): Promise<void> {
+  live = null; google.email = ''; google.error = ''; google.months = 0; google.newest = '';
+  if (!conf.sheetId) { google.error = 'Paste the link of your Google Sheet first.'; return; }
+  if (!existsSync(keyFile)) { google.error = 'No Google key yet.'; return; }
+  try {
+    const s = makeSheet(makeGoogle({ keyFile, sheetId: conf.sheetId, sheetsBase: conf.sheetsBase, driveBase: conf.driveBase, tokenUrl: conf.tokenUrl }));
+    google.email = s.email;
+    const m = await s.months();
+    if (!m.length) throw new Error('The sheet has no month tabs like "December 2026".');
+    google.months = m.length; google.newest = m[0].title;
+    live = s;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    google.error = /403|refused|PERMISSION/i.test(msg) ? `The sheet isn't shared with ${google.email} yet. Share it as Editor, then check again.`
+      : /404|not found/i.test(msg) ? 'Google can\'t find that sheet. Check the sheet link.'
+      : /sign-in|invalid_grant|private key/i.test(msg) ? 'Google didn\'t accept this key. Make a new JSON key and upload it again.'
+      : /Sheets API has not been used|disabled|SERVICE_DISABLED/i.test(msg) ? 'Turn on the Google Sheets API for your project (step 2), wait a minute, then check again.'
+      : msg.slice(0, 240);
+  }
+}
+/** Every route uses this; it explains the problem instead of crashing when Google isn't connected. */
+const sheet = new Proxy({} as Sheet, {
+  get(_t, k) {
+    if (!live) throw new HttpError(503, 'Google isn\'t connected yet. An admin can finish it in Admin → Google.');
+    return (live as any)[k];
+  },
+});
 const DIST = join(ROOT, 'client', 'dist');
 const PORT = Number(process.env.PORT ?? conf.port ?? 8080);
 
@@ -71,7 +103,33 @@ const route = (method: string, path: string, auth: 'none' | 'user' | 'admin', fn
 const who = (u: User | null) => (u ? u.display : 'someone');
 const pub = (u: User | null) => u && { id: u.id, username: u.username, display: u.display, member: u.member, role: u.role, mustChange: !!u.mustChange };
 
-route('GET', '/api/status', 'none', async ({ user }) => ({ setup: db.userCount() === 0, me: pub(user), serviceEmail: sheet.email }));
+const googleStatus = () => ({ connected: !!live, email: google.email, error: google.error, months: google.months, newest: google.newest, sheetId: conf.sheetId, hasKey: existsSync(keyFile) });
+route('GET', '/api/status', 'none', async ({ user }) => ({ setup: db.userCount() === 0, me: pub(user), google: googleStatus() }));
+
+// Google setup from the browser: allowed before anyone has a login, and later only for admins.
+const canSetupGoogle = (u: User | null) => db.userCount() === 0 || u?.role === 'admin';
+route('POST', '/api/google/key', 'none', async ({ body, user }) => {
+  if (!canSetupGoogle(user)) fail(403, 'Only admins can change the Google key');
+  let k: any; try { k = JSON.parse(String(body.json ?? '')); } catch { fail(400, 'That file isn\'t a Google JSON key.'); }
+  if (k.type !== 'service_account' || !k.client_email || !String(k.private_key ?? '').includes('PRIVATE KEY')) fail(400, 'That isn\'t a service-account key. Download a JSON key from the service account (step 2).');
+  writeFileSync(keyFile, JSON.stringify(k, null, 2));
+  db.log(user?.display ?? 'setup', 'uploaded the Google key', k.client_email);
+  await connect();
+  return googleStatus();
+});
+route('POST', '/api/google/sheet', 'none', async ({ body, user }) => {
+  if (!canSetupGoogle(user)) fail(403, 'Only admins can change the sheet');
+  const raw = s(body.url, 400); const id = (/\/d\/([a-zA-Z0-9_-]{20,})/.exec(raw)?.[1]) ?? (/^[a-zA-Z0-9_-]{20,}$/.test(raw) ? raw : '');
+  if (!id) fail(400, 'Paste the full link of the Google Sheet.');
+  conf.sheetId = id; saveConf();
+  await connect();
+  return googleStatus();
+});
+route('POST', '/api/google/check', 'none', async ({ user }) => {
+  if (!canSetupGoogle(user)) fail(403, 'Only admins can do that');
+  await connect();
+  return googleStatus();
+});
 
 route('POST', '/api/setup', 'none', async ({ body, res }) => {
   if (db.userCount() > 0) fail(403, 'Already set up');
@@ -266,7 +324,7 @@ route('DELETE', '/api/users/:id', 'admin', async ({ user, url }) => {
 route('GET', '/api/audit', 'admin', async () => db.audit());
 route('GET', '/api/backups', 'admin', async () => listBackups());
 route('POST', '/api/backups', 'admin', async ({ user }) => { const f = await backup(true); db.log(who(user), 'made a backup', f); return { file: f }; });
-route('POST', '/api/refresh', 'user', async () => { sheet.invalidate(); return { ok: true }; });
+route('POST', '/api/refresh', 'user', async () => { if (live) live.invalidate(); else await connect(); return { ok: true }; });
 
 // ---------------------------------------------------------------- backups
 const backupDir = join(ROOT, 'backups');
@@ -323,13 +381,18 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('\n  New House Ledger is running');
+server.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code === 'EADDRINUSE') { console.log(`\n  New House Ledger is already running at http://localhost:${PORT}\n`); process.exit(0); }
+  throw e;
+});
+server.listen(PORT, '0.0.0.0', async () => {
+  console.log('\n  New House Ledger is running. Keep this window open.');
   console.log(`  On this PC:     http://localhost:${PORT}`);
   for (const a of lanAddresses()) console.log(`  On phones (same Wi-Fi): ${a}`);
-  console.log(`  Google account: ${sheet.email}  (share the sheet with this email as Editor)\n`);
-  sheet.months().then(m => console.log(`  Connected to the sheet: ${m.length} month tabs, newest is ${m[0]?.title ?? 'none'}\n`))
-    .catch(e => console.error('  Could not read the sheet yet:', e.message, '\n'));
-  setTimeout(() => backup().catch(e => console.error('Backup failed:', e.message)), 15_000);
-  setInterval(() => backup().catch(e => console.error('Backup failed:', e.message)), 6 * 3600_000);
+  await connect();
+  if (live) console.log(`\n  Connected to the sheet: ${google.months} month tabs, newest is ${google.newest}\n`);
+  else console.log(`\n  Google not connected yet: ${google.error}\n  Finish it in the browser page that just opened.\n`);
+  setTimeout(() => live && backup().catch(e => console.error('Backup failed:', e.message)), 15_000);
+  setInterval(() => live && backup().catch(e => console.error('Backup failed:', e.message)), 6 * 3600_000);
+  setInterval(() => { if (!live && existsSync(keyFile)) connect().catch(() => {}); }, 60_000);
 });

@@ -24,61 +24,29 @@ The **open month** is the newest month tab in the sheet (e.g. "December 2026"). 
 
 ---
 
-## Set up (once, about 15 minutes)
+## Start it (one click)
 
-### 1. Get the code and install
+1. **Unzip** the folder somewhere permanent, like `Documents\new-house-ledger`. Don't run it from inside the zip.
+2. **Double-click `New House.bat`.**
+   - The first time, it installs Node.js if needed (then double-click again), installs the app (about 1 minute) and puts a **New House** shortcut with the house icon on your Desktop.
+   - It starts the app and opens <http://localhost:8080> in your browser.
+3. The browser shows **3 steps** to connect your Google Sheet: the sheet link is already filled in, you make a free Google key and drop the `.json` file on the page, then share the sheet with the email it shows. The page explains each click.
+4. Create your admin login (`nabil`), then in **Admin → People & logins** add **OHI** as Admin and everyone else as Member.
 
-You need **Node.js 22.6 or newer** (Node 24 recommended) and Git.
+From then on just double-click the **New House** shortcut on your Desktop. Keep its small window open while people use the app (closing it stops the app).
 
-```bat
-git clone https://github.com/fr4gout/new-house-ledger.git
-cd new-house-ledger
-copy config.example.json config.json
-npm install
-npm run build
-```
+> The Google key is like a password for your sheet. It's saved as `google-key.json` on your PC only and is in `.gitignore`, so it never goes to GitHub.
 
-`config.json` already has your sheet's ID (`1GjRhKd-utRQ605ixI-UAfm6yfJUEpLyWjBraGPIkksY`). Change `sheetId` if you ever use another sheet: it's the long code in the sheet's link between `/d/` and `/edit`.
+To update later: double-click `Update.bat`.
 
-### 2. Make the Google key (free)
-
-1. Open <https://console.cloud.google.com/> with your Google account and create a project, e.g. **new-house**.
-2. **APIs & Services → Library**: enable **Google Sheets API**, then enable **Google Drive API** (used only for the daily backup).
-3. **APIs & Services → Credentials → Create credentials → Service account**. Name it `house-app`, then click **Done** (no roles needed).
-4. Open the new service account → **Keys → Add key → Create new key → JSON**. A file downloads.
-5. Rename it to **`google-key.json`** and put it in the `new-house-ledger` folder.
-6. Open `google-key.json` in Notepad and copy the `client_email` (looks like `house-app@new-house.iam.gserviceaccount.com`).
-7. Open your **New House** Google Sheet → **Share** → paste that email → **Editor** → untick *Notify* → **Share**.
-
-> `google-key.json` is a password for your sheet. It is in `.gitignore`, so it never goes to GitHub. Don't send it to anyone.
-
-### 3. Start it
-
-Double-click **`start.bat`** (or run `npm start`). The window shows:
-
-```
-New House Ledger is running
-On this PC:     http://localhost:8080
-On phones (same Wi-Fi): http://192.168.0.105:8080
-Connected to the sheet: 5 month tabs, newest is December 2026
-```
-
-Open <http://localhost:8080>. The first screen creates the **first admin** (you: username `nabil`, name in sheet `Nabil`).
-
-Then **Admin → People & logins**:
-- add **OHI** as **Admin** (name in sheet: `OHI`)
-- add each housemate as **Member** and link their name in the sheet
-
-Tell each person their username and first password; the app makes them pick their own on first login.
-
-### 4. Phones
+## Phones
 
 1. Right-click **`allow-firewall.bat` → Run as administrator** (once).
 2. In Windows *Settings → Network → Wi-Fi → your network*, set it to **Private**.
 3. On a phone on the same Wi-Fi, open the address shown in **Admin → Phones & backups** (like `http://192.168.0.105:8080`).
 4. Browser menu → **Add to Home Screen** to open it like an app.
 
-The PC must be on with `start.bat` running. To start it with Windows: press `Win + R`, type `shell:startup`, and put a shortcut to `start.bat` in that folder.
+The PC must be on with New House running. To start it with Windows: press `Win + R`, type `shell:startup`, and copy the Desktop **New House** shortcut into that folder.
 
 Tip: give the PC a fixed address in your router (DHCP reservation) so the phone link never changes.
 
@@ -94,20 +62,16 @@ Tip: give the PC a fixed address in your router (DHCP reservation) so the phone 
 
 ## Updating the app
 
-```bat
-git pull
-npm install
-npm run build
-```
-then restart `start.bat`. Your logins (`data/`), key and backups are untouched.
+Double-click `Update.bat`, then close and reopen New House. Your logins (`data/`), key and backups are untouched.
 
 ## If something goes wrong
 
 | What you see | Fix |
 |---|---|
+| Page says “This site can't be reached” | New House isn't running. Double-click the Desktop shortcut (or `New House.bat`) and keep its window open. |
 | "Google refused access" | Share the sheet with the `client_email` from `google-key.json` as **Editor**. |
 | "Google sign-in failed" | The key file is wrong or was deleted in Google Cloud. Make a new JSON key (step 2.4). |
-| Phone can't open the link | Same Wi-Fi? Ran `allow-firewall.bat`? Network set to Private? Is `start.bat` still open? |
+| Phone can't open the link | Same Wi-Fi? Ran `allow-firewall.bat`? Network set to Private? Is the New House window still open? |
 | "Can't find the daily log in …" | A label in that month tab was renamed. Put **Amount** / **Date** back. |
 | Forgot a password | An admin resets it in *Admin → People*. If the only admin forgot: stop the app, delete `data/ledger.db`, start again and set up the logins again (the sheet is not affected). |
 | Need an old version of the sheet | Open the matching file in `backups/`, or use *File → Version history* in Google Sheets. |

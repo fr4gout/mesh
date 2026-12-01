@@ -10,6 +10,7 @@ import { Items } from './views/Items.tsx';
 import { History } from './views/History.tsx';
 import { Admin } from './views/Admin.tsx';
 import { Account, Login, Setup } from './views/Auth.tsx';
+import { GoogleSetup, type GoogleStatus } from './views/Google.tsx';
 
 export type Ctx = {
   boot: Boot; me: Me; isAdmin: boolean;
@@ -34,15 +35,24 @@ const NAV = [
 ];
 
 export function App() {
-  const [status, setStatus] = useState<{ setup: boolean; me: Me | null } | null>(null);
+  const [status, setStatus] = useState<{ setup: boolean; me: Me | null; google: GoogleStatus } | null>(null);
   const [err, setErr] = useState('');
-  const check = () => api<{ setup: boolean; me: Me | null }>('/api/status').then(setStatus).catch(e => setErr(e.message));
+  const check = () => api<{ setup: boolean; me: Me | null; google: GoogleStatus }>('/api/status').then(s => { setStatus(s); setErr(''); }).catch(e => setErr(e.message));
   useEffect(() => { check(); }, []);
+  const setGoogle = (g: GoogleStatus) => setStatus(s => (s ? { ...s, google: g } : s));
+  const needGoogle = status && !status.google.connected && (status.setup || status.me?.role === 'admin');
   return (
     <ToastHost>
       <Stamp />
       {err ? <div className="auth"><div className="card margin"><h2>Can't reach the server</h2><p className="muted" style={{ marginTop: 8 }}>{err}. Is the app running on the PC?</p></div></div>
         : !status ? <div className="auth"><div className="skel" style={{ width: 320, height: 260 }} /></div>
+        : needGoogle ? <div className="auth"><div className="card margin wide view">
+            <Stamp className="" size={70} />
+            <h1 style={{ fontSize: 32, margin: '12px 0 6px' }}>{status.setup ? 'Welcome to New House' : 'Reconnect Google'}</h1>
+            <p className="muted" style={{ marginBottom: 6 }}>{status.setup ? 'Three steps to connect the app to your Google Sheet. You only do this once.' : 'The app lost its connection to the sheet. Fix it here.'}</p>
+            <GoogleSetup status={status.google} onChange={setGoogle} onContinue={check} />
+          </div></div>
+        : status.me && !status.google.connected ? <div className="auth"><div className="card margin"><h2>The sheet can't be reached</h2><p className="muted" style={{ margin: '8px 0 14px' }}>Ask an admin (Nabil or OHI) to check the Google connection.</p><button className="btn" onClick={check}>Try again</button></div></div>
         : status.setup ? <Setup onDone={check} />
         : !status.me ? <Login onDone={check} />
         : <Signed onLogout={check} />}

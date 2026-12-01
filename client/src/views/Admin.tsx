@@ -2,17 +2,18 @@ import { useState, type FormEvent } from 'react';
 import { useApp } from '../App.tsx';
 import { api, monthNow, tk, useResource, type UserRow } from '../lib.ts';
 import { Card, ConfirmButton, Icon, Skeleton, useToast } from '../ui.tsx';
+import { GoogleSetup, type GoogleStatus } from './Google.tsx';
 
 export function Admin() {
-  const [tab, setTab] = useState<'people' | 'house' | 'pc' | 'log'>('people');
+  const [tab, setTab] = useState<'people' | 'house' | 'pc' | 'google' | 'log'>('people');
   return (
     <>
       <div className="head"><div><h1>Admin</h1><p className="sub">Logins, house settings and backups</p></div></div>
       <div className="chips" style={{ marginBottom: 16 }} role="tablist">
-        {([['people', 'People & logins'], ['house', 'House settings'], ['pc', 'Phones & backups'], ['log', 'Activity']] as const).map(([k, l]) =>
+        {([['people', 'People & logins'], ['house', 'House settings'], ['pc', 'Phones & backups'], ['google', 'Google'], ['log', 'Activity']] as const).map(([k, l]) =>
           <button key={k} role="tab" className="chip" aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}
       </div>
-      <div key={tab} className="view">{tab === 'people' ? <People /> : tab === 'house' ? <House /> : tab === 'pc' ? <ThisPc /> : <Log />}</div>
+      <div key={tab} className="view">{tab === 'people' ? <People /> : tab === 'house' ? <House /> : tab === 'pc' ? <ThisPc /> : tab === 'google' ? <GoogleTab /> : <Log />}</div>
     </>
   );
 }
@@ -160,4 +161,10 @@ function Log() {
         : <p className="empty">Nothing yet.</p>}
     </Card>
   );
+}
+
+function GoogleTab() {
+  const st = useResource<{ google: GoogleStatus }>('/api/status', 0);
+  if (!st.data) return <Skeleton h={300} />;
+  return <Card title="Google connection" className="margin"><GoogleSetup status={st.data.google} onChange={g => st.setData({ google: g })} /></Card>;
 }
