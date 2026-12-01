@@ -98,18 +98,36 @@ export function Settle() {
           </article>);
       })}</div>
 
-      {month.budget.length > 0 && <>
-        <div className="plain-h" style={{ marginTop: 34 }}><h2>Bills paid out</h2><span className="muted small">{tk(paidOut)} of {tk(month.budget.reduce((a, b) => a + b.budget, 0))}</span></div>
-        <ul className="outs">{month.budget.map(b => {
-          const done = b.actual ?? 0, pct = b.budget ? Math.min(1, done / b.budget) : 0;
-          return (
-            <li key={b.label}>
-              <div className="outs-t"><b>{b.label}</b><span className="muted small">{done >= b.budget && b.budget ? 'Paid' : `${tk(b.budget - done)} left`}</span></div>
-              <div className="pay-bar"><i className="in" style={{ width: `${pct * 100}%` }} /></div>
-              <div className="outs-v">{isAdmin ? <CellInput key={title + b.label + b.actual} value={b.actual ?? 0} label={`${b.label} paid out`} onSave={saveActual(b.label)} /> : <b>{tk(done)}</b>}<span className="muted small">of {tk(b.budget)}</span></div>
-            </li>);
-        })}</ul>
-      </>}
+      {month.budget.length > 0 && (() => {
+        const toPay = month.budget.reduce((a, b) => a + b.budget, 0);
+        return (
+          <section className="mbills">
+            <div className="mbills-h">
+              <div className="ledger-h" style={{ border: 0, padding: 0 }}><Avatar name={mgrName} /><div><h2>Bills {mgrName} pays</h2><span className="muted small">Rent, khala, electricity, internet and the rest, paid from the house money</span></div></div>
+              <div className="mbills-sum">
+                <div><span>To pay</span><b>{tk(toPay)}</b></div>
+                <div><span>Paid</span><b>{tk(paidOut)}</b></div>
+                <div><span>Left</span><b className={toPay - paidOut > 0.5 ? 'neg' : ''}>{tk(toPay - paidOut)}</b></div>
+              </div>
+            </div>
+            <div className="pay-bar mbills-bar"><i className="in" style={{ width: `${toPay ? Math.min(100, (paidOut / toPay) * 100) : 0}%` }} /></div>
+            <ul className="mbills-list">{month.budget.map(b => {
+              const done = b.actual ?? 0, left = b.budget - done, pct = b.budget ? Math.min(1, done / b.budget) : 0;
+              const st = b.budget <= 0 && done <= 0 ? 'Nothing to pay' : done <= 0 ? 'Not paid yet' : left > 0.5 ? 'Part paid' : 'Paid';
+              return (
+                <li key={b.label} className={st === 'Paid' ? 'paid' : ''}>
+                  <div className="mb-name"><b>{b.label}</b><span className={'mb-st ' + (st === 'Paid' ? 'done' : st === 'Part paid' || st === 'Nothing to pay' ? 'part' : '')}>{st}</span></div>
+                  <div className="pay-bar"><i className="in" style={{ width: `${pct * 100}%` }} /></div>
+                  <div className="mb-nums">
+                    <div><span>Paid</span>{isAdmin ? <CellInput key={title + b.label + b.actual} value={b.actual ?? 0} label={`${b.label} paid out`} onSave={saveActual(b.label)} /> : <b>{tk(done)}</b>}</div>
+                    <div><span>Bill</span><b>{tk(b.budget)}</b></div>
+                    <div><span>Left</span><b className={left > 0.5 ? 'neg' : ''}>{tk(Math.max(0, left))}</b></div>
+                  </div>
+                </li>);
+            })}</ul>
+            {isAdmin && <p className="muted small" style={{ marginTop: 12 }}>Type what {mgrName} paid into a bill's Paid box and press Enter. It is saved to the sheet.</p>}
+          </section>);
+      })()}
 
       <details className="full">
         <summary>Show the full table</summary>
@@ -252,7 +270,6 @@ function MgrMoney({ month, pays, manager }: { month: Month; pays: Payment[]; man
   }).sort((a, b) => b.total - a.total);
   const moneyIn = pays.reduce((a, p) => a + p.amount, 0);
   const trips = month.days.filter(d => d.amount).length;
-  const outs = month.budget.filter(b => (b.actual ?? 0) !== 0);
   const paidOut = month.budget.reduce((a, b) => a + (b.actual ?? 0), 0);
   const moneyOut = k.spent + paidOut;
   const hasNow = moneyIn - moneyOut;
@@ -281,8 +298,7 @@ function MgrMoney({ month, pays, manager }: { month: Month; pays: Payment[]; man
           <h3>Money out</h3>
           <ul className="eq-list">
             <li><span className="eq-k">Bazar</span><b>{tk(k.spent)}</b><small className="muted">{trips} {trips === 1 ? 'trip' : 'trips'}, the meal rate comes from this</small></li>
-            {outs.map(b => <li key={b.label}><span className="eq-k">{b.label}</span><b>{tk(b.actual ?? 0)}</b><small className="muted">of {tk(b.budget)} to pay</small></li>)}
-            {!outs.length && <li><span className="eq-k">Bills</span><b>{tk(0)}</b><small className="muted">Nothing paid out yet. Admins write it in Bills paid out below.</small></li>}
+            {month.budget.map(b => <li key={b.label}><span className="eq-k">{b.label}</span><b>{tk(b.actual ?? 0)}</b><small className="muted">{(b.actual ?? 0) <= 0 ? `not paid yet, ${tk(b.budget)} to pay` : (b.actual ?? 0) >= b.budget - 0.5 ? `paid in full` : `of ${tk(b.budget)}, ${tk(b.budget - (b.actual ?? 0))} left`}</small></li>)}
             <li className="mm-sum"><span className="eq-k">Total out</span><b>{tk(moneyOut)}</b></li>
           </ul>
         </div>
