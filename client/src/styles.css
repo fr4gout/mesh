@@ -814,3 +814,4 @@ th:last-child, td:last-child { padding-right: 0; }
 .badge, .you, .sum-chips span, .slot, .wc thead th.td b, .pw-eye { border-radius: 4px; }
 .mcard, .slip-in { border-radius: 0; }
 .stackbar, .pay-bar, .pay-bar i, .hbar i, .spend { border-radius: 2px; }
+@media (max-width: 640px) { .trip-end { justify-content: flex-start; } .trip-end > b { margin-right: auto; } }
