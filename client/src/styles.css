@@ -926,3 +926,37 @@ main.page::after { content: ""; position: fixed; z-index: -1; right: -60px; bott
 html { overflow-x: clip; }
 .head::before { right: 0; }
 main.page::after { right: 0; }
+
+/* watermark: a fine-line jali rosette, half off the corner */
+:root { --rosette: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 400 400%27%3E%3Cg fill=%27none%27 stroke=%27%23000%27 stroke-width=%271.1%27%3E%3Ccircle cx=%27200%27 cy=%27200%27 r=%27196%27/%3E%3Ccircle cx=%27200%27 cy=%27200%27 r=%27186%27/%3E%3Ccircle cx=%27200%27 cy=%27200%27 r=%27150%27/%3E%3Ccircle cx=%27200%27 cy=%27200%27 r=%27118%27/%3E%3Ccircle cx=%27200%27 cy=%27200%27 r=%2760%27/%3E%3Ccircle cx=%27200%27 cy=%27200%27 r=%2740%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%280.0 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%2822.5 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%2845.0 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%2867.5 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%2890.0 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28112.5 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28135.0 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28157.5 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28180.0 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28202.5 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28225.0 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28247.5 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28270.0 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28292.5 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28315.0 200 200%29%27/%3E%3Cellipse cx=%27200%27 cy=%2795%27 rx=%2714%27 ry=%2745%27 transform=%27rotate%28337.5 200 200%29%27/%3E%3Crect x=%27115%27 y=%27115%27 width=%27170%27 height=%27170%27 transform=%27rotate%280 200 200%29%27/%3E%3Crect x=%27115%27 y=%27115%27 width=%27170%27 height=%27170%27 transform=%27rotate%2845 200 200%29%27/%3E%3Ccircle cx=%27200.0%27 cy=%2732.0%27 r=%279%27/%3E%3Ccircle cx=%27232.8%27 cy=%2735.2%27 r=%279%27/%3E%3Ccircle cx=%27264.3%27 cy=%2744.8%27 r=%279%27/%3E%3Ccircle cx=%27293.3%27 cy=%2760.3%27 r=%279%27/%3E%3Ccircle cx=%27318.8%27 cy=%2781.2%27 r=%279%27/%3E%3Ccircle cx=%27339.7%27 cy=%27106.7%27 r=%279%27/%3E%3Ccircle cx=%27355.2%27 cy=%27135.7%27 r=%279%27/%3E%3Ccircle cx=%27364.8%27 cy=%27167.2%27 r=%279%27/%3E%3Ccircle cx=%27368.0%27 cy=%27200.0%27 r=%279%27/%3E%3Ccircle cx=%27364.8%27 cy=%27232.8%27 r=%279%27/%3E%3Ccircle cx=%27355.2%27 cy=%27264.3%27 r=%279%27/%3E%3Ccircle cx=%27339.7%27 cy=%27293.3%27 r=%279%27/%3E%3Ccircle cx=%27318.8%27 cy=%27318.8%27 r=%279%27/%3E%3Ccircle cx=%27293.3%27 cy=%27339.7%27 r=%279%27/%3E%3Ccircle cx=%27264.3%27 cy=%27355.2%27 r=%279%27/%3E%3Ccircle cx=%27232.8%27 cy=%27364.8%27 r=%279%27/%3E%3Ccircle cx=%27200.0%27 cy=%27368.0%27 r=%279%27/%3E%3Ccircle cx=%27167.2%27 cy=%27364.8%27 r=%279%27/%3E%3Ccircle cx=%27135.7%27 cy=%27355.2%27 r=%279%27/%3E%3Ccircle cx=%27106.7%27 cy=%27339.7%27 r=%279%27/%3E%3Ccircle cx=%2781.2%27 cy=%27318.8%27 r=%279%27/%3E%3Ccircle cx=%2760.3%27 cy=%27293.3%27 r=%279%27/%3E%3Ccircle cx=%2744.8%27 cy=%27264.3%27 r=%279%27/%3E%3Ccircle cx=%2735.2%27 cy=%27232.8%27 r=%279%27/%3E%3Ccircle cx=%2732.0%27 cy=%27200.0%27 r=%279%27/%3E%3Ccircle cx=%2735.2%27 cy=%27167.2%27 r=%279%27/%3E%3Ccircle cx=%2744.8%27 cy=%27135.7%27 r=%279%27/%3E%3Ccircle cx=%2760.3%27 cy=%27106.7%27 r=%279%27/%3E%3Ccircle cx=%2781.2%27 cy=%2781.2%27 r=%279%27/%3E%3Ccircle cx=%27106.7%27 cy=%2760.3%27 r=%279%27/%3E%3Ccircle cx=%27135.7%27 cy=%2744.8%27 r=%279%27/%3E%3Ccircle cx=%27167.2%27 cy=%2735.2%27 r=%279%27/%3E%3Cline x1=%27215.3%27 y1=%27163.0%27 x2=%27245.2%27 y2=%2791.0%27/%3E%3Cline x1=%27237.0%27 y1=%27184.7%27 x2=%27309.0%27 y2=%27154.8%27/%3E%3Cline x1=%27237.0%27 y1=%27215.3%27 x2=%27309.0%27 y2=%27245.2%27/%3E%3Cline x1=%27215.3%27 y1=%27237.0%27 x2=%27245.2%27 y2=%27309.0%27/%3E%3Cline x1=%27184.7%27 y1=%27237.0%27 x2=%27154.8%27 y2=%27309.0%27/%3E%3Cline x1=%27163.0%27 y1=%27215.3%27 x2=%2791.0%27 y2=%27245.2%27/%3E%3Cline x1=%27163.0%27 y1=%27184.7%27 x2=%2791.0%27 y2=%27154.8%27/%3E%3Cline x1=%27184.7%27 y1=%27163.0%27 x2=%27154.8%27 y2=%2791.0%27/%3E%3C/g%3E%3C/svg%3E"); }
+main.page::after { width: 760px; height: 760px; right: -280px; bottom: -280px; opacity: light-dark(.11, .1);
+  -webkit-mask: var(--rosette) center / contain no-repeat; mask: var(--rosette) center / contain no-repeat;
+  animation: rosette 1.6s var(--ease) both; }
+@keyframes rosette { from { opacity: 0; transform: rotate(-8deg) scale(.96); } }
+@media (max-width: 900px) { main.page::after { width: 460px; height: 460px; right: -200px; bottom: -110px; } }
+
+/* selected / your row in tables: a thin marker, not a grey slab */
+tr.me td, tbody tr.me:hover td { background: light-dark(rgba(0, 0, 0, .025), rgba(255, 255, 255, .03)); }
+tr.me td:first-child { box-shadow: inset 3px 0 0 var(--ink); padding-left: 12px; font-weight: 700; }
+tbody tr:hover td { background: light-dark(rgba(0, 0, 0, .02), rgba(255, 255, 255, .025)); }
+tbody tr:hover { background: none; }
+.months tr.me td:first-child { padding-left: 14px; }
+
+/* "Show the full table" as a real toggle */
+.full summary { list-style: none; display: inline-flex; align-items: center; gap: 10px; min-height: 38px; padding: 0 14px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--ink); background: var(--sheet); transition: background .2s, border-color .2s; }
+.full summary::-webkit-details-marker { display: none; }
+.full summary::after { content: ""; width: 7px; height: 7px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform .3s var(--spring); }
+.full[open] summary::after { transform: translateY(2px) rotate(-135deg); }
+.full summary:hover { border-color: var(--ink-2); }
+.full[open] .scroll { animation: arrive .45s var(--ease) both; }
+
+/* dropdowns: quieter button, clearer list */
+.sel-btn { background: var(--sheet); border-color: var(--line-2); box-shadow: none; font-weight: 500; }
+.sel-btn:hover { border-color: var(--ink-2); }
+.sel.open .sel-btn { border-color: var(--ink); box-shadow: 0 0 0 3px var(--mint-t); }
+.sel-btn svg { color: var(--muted); }
+.sel-list { padding: 5px; border: 1px solid var(--line-2); box-shadow: 0 18px 44px -18px var(--sh2); }
+.sel-list li { min-height: 38px; padding: 0 10px; font-weight: 500; }
+.sel-list li.hi { background: light-dark(rgba(0, 0, 0, .05), rgba(255, 255, 255, .07)); }
+.sel-list li.on { color: var(--ink); font-weight: 700; }
+.sel-list li.on svg { color: var(--ink); }
