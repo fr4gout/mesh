@@ -123,14 +123,14 @@ function WallChart({ m, today, me }: { m: Month; today: string; me: string }) {
             <th className="tot" scope="col">Meals</th></tr></thead>
           <tbody>{m.members.map(n => (
             <tr key={n} className={meIs(n) ? 'me' : ''}>
-              <th scope="row" className="nm"><Avatar name={n} size="sm" /><span>{n}</span>{meIs(n) && <em className="you">you</em>}</th>
+              <th scope="row" className="nm"><span className="nm-in"><Avatar name={n} size="sm" /><span>{n}</span>{meIs(n) && <em className="you">you</em>}</span></th>
               {m.days.map((d, i) => { const v = d.meals[n] ?? 0; const fut = d.date > today; return (
                 <td key={d.date} className={(d.date === today ? 'td ' : '') + (fut ? 'fut ' : '') + (i && weekday(d.date) === 'Sat' ? 'wk' : '')} title={`${n}, ${d.date}: ${v} ${v === 1 ? 'meal' : 'meals'}`}>
                   {!fut && <span className={'slot' + (v ? ' on' : '')} style={{ ['--c' as string]: i }}>{v || ''}</span>}
                 </td>); })}
               <td className="tot">{total(n)}</td>
             </tr>))}</tbody>
-          <tfoot><tr><th scope="row" className="nm"><Icon.cart /><span>Bazar</span></th>
+          <tfoot><tr><th scope="row" className="nm"><span className="nm-in"><Icon.cart /><span>Bazar</span></span></th>
             {m.days.map((d, i) => <td key={d.date} className={(d.date === today ? 'td ' : '') + (i && weekday(d.date) === 'Sat' ? 'wk' : '')} title={d.amount ? `${d.date}: ${tk(d.amount)}` : ''}>{d.amount > 0 && <i className="spend" style={{ height: `${Math.max(10, (d.amount / max) * 100)}%`, ['--c' as string]: i }} />}</td>)}
             <td className="tot">{tk(m.kpi.spent)}</td></tr></tfoot>
         </table>
