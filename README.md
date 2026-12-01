@@ -24,6 +24,34 @@ The **open month** is the newest month tab in the sheet (e.g. "December 2026"). 
 
 ---
 
+## Install with one command (any device)
+
+**Windows** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/fr4gout/mesh/main/install.ps1 | iex
+```
+
+**macOS / Linux / Android (Termux)**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fr4gout/mesh/main/install.sh | bash
+```
+
+It installs Node.js and Git if they are missing, downloads Mesh to `~/mesh`, builds it and starts it.
+Run the same command again later to update. Start it afterwards with **New House.bat** (Windows) or `~/mesh/start.sh`.
+
+If the repo is private, the one-line command can't fetch the script. Clone first, then run it inside the folder:
+
+```bash
+git clone https://github.com/fr4gout/mesh && cd mesh
+./install.sh        # macOS / Linux
+.\install.ps1      # Windows PowerShell
+```
+
+A new install has no Google key or users yet; the browser shows the setup wizard. To move an existing
+install, copy `config.json`, `google-key.json` and the `data` folder into the new `mesh` folder.
+
 ## Start it (one click)
 
 1. **Unzip** the folder somewhere permanent, like `Documents\new-house-ledger`. Don't run it from inside the zip.

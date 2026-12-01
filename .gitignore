@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 client/dist/
 client/public/icon-192.png
 client/public/icon-512.png

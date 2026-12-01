@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Shared-house meals, bazar and bills app that reads and writes the New House Google Sheet.",
   "engines": {
-    "node": ">=22.6"
+    "node": ">=22.13"
   },
   "scripts": {
     "postinstall": "node scripts/icons.mjs",
