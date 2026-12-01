@@ -64,7 +64,7 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
 }
 async function readBody(req: IncomingMessage): Promise<any> {
   let size = 0; const chunks: Buffer[] = [];
-  for await (const c of req) { size += (c as Buffer).length; if (size > 200_000) fail(413, 'Too much data'); chunks.push(c as Buffer); }
+  for await (const c of req) { size += (c as Buffer).length; if (size > 4_000_000) fail(413, 'Too much data. Photos must be under 3 MB.'); chunks.push(c as Buffer); }
   if (!chunks.length) return {};
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return fail(400, 'Bad JSON'); }
 }
@@ -193,8 +193,10 @@ route('GET', '/api/items', 'user', async ({ url }) => {
 });
 
 /** Members may only change the newest (open) month. */
+const lockedMonths = () => db.kvGet<string[]>('locked', []);
 async function guardMonth(user: User, title: string) {
   if (!(await sheet.months()).some(m => m.title === title)) fail(404, 'No such month');
+  if (lockedMonths().includes(title)) fail(423, `${title} is closed. Send a fix request if something is wrong.`);
   if (user.role !== 'admin' && title !== await openMonth()) fail(403, 'Only admins can change a past month');
 }
 
@@ -216,6 +218,7 @@ route('POST', '/api/bazar', 'user', async ({ body, user }) => {
   await guardMonth(user!, title);
   const shoppers = Array.isArray(body.shoppers) ? body.shoppers.map((x: unknown) => s(x, 40)).filter(Boolean).slice(0, 8) : [];
   await sheet.addBazar(title, date, expr, shoppers, s(body.desc, 200));
+  if (shoppers.length) { const q = await rota(); db.kvSet('rota', [...q.filter(n => !shoppers.includes(n)), ...q.filter(n => shoppers.includes(n))]); }
   db.log(who(user), 'added bazar', `${date} ৳${expr} ${shoppers.join(', ')}`);
   return { ok: true };
 });
@@ -237,6 +240,8 @@ route('POST', '/api/payments', 'user', async ({ body, user }) => {
   const p = payBody(body, user!);
   const open = await openMonth();
   if (user!.role !== 'admin' && monthKey(open) !== p.date.slice(0, 7)) fail(403, 'Members can only add payments for the open month');
+  const lockedKeys = lockedMonths().map(monthKey);
+  if (lockedKeys.includes(p.date.slice(0, 7))) fail(423, 'That month is closed. Send a fix request if something is wrong.');
   const row = await sheet.addPayment(p);
   db.log(who(user), 'added payment', `row ${row}: ${p.member} ৳${p.expr} ${p.type}`);
   return { ok: true, row };
@@ -302,6 +307,107 @@ route('PUT', '/api/settings/members', 'admin', async ({ body, user }) => {
   const list = (Array.isArray(body.members) ? body.members : []).slice(0, 8).map((m: any) => ({ name: s(m.name, 40), pays: s(m.pays, 40) }));
   await sheet.saveMembers(list);
   db.log(who(user), 'changed members', list.map((m: { name: string }) => m.name).filter(Boolean).join(', ')); return { ok: true };
+});
+
+// ---------------------------------------------------------------- extras
+// rota for bazar duty, guest meals, bazar slip photos, "I paid" claims, month lock, change history
+const photoDir = join(dataDir, 'photos');
+async function rota(): Promise<string[]> {
+  const ms = await sheet.months(); const members = ms[0] ? (await sheet.month(ms[0].title)).members : [];
+  let q = db.kvGet<string[]>('rota', []).filter(n => members.includes(n));
+  if (!q.length && ms[0]) {
+    const m = await sheet.month(ms[0].title);
+    const last = (n: string) => [...m.days].reverse().find(d => d.shoppers.includes(n))?.date ?? '';
+    q = [...members].sort((a, b) => (last(a) < last(b) ? -1 : 1));
+  }
+  for (const n of members) if (!q.includes(n)) q.push(n);
+  return q;
+}
+route('GET', '/api/extras', 'user', async ({ url, user }) => {
+  const title = s(url.searchParams.get('title'), 40);
+  const isA = user!.role === 'admin';
+  return {
+    locked: lockedMonths(), rota: await rota(), guests: db.guests(title),
+    photos: db.photos(title).map(p => ({ id: p.id, date: p.date, by: p.by, at: p.at })),
+    claims: db.claims(isA ? undefined : user!.id), pendingClaims: isA ? db.pendingClaims() : 0,
+  };
+});
+route('POST', '/api/lock', 'admin', async ({ body, user }) => {
+  const title = s(body.title, 40); if (!(await sheet.months()).some(m => m.title === title)) fail(404, 'No such month');
+  const cur = lockedMonths().filter(t => t !== title);
+  db.kvSet('locked', body.lock ? [...cur, title] : cur);
+  db.log(who(user), body.lock ? 'closed month' : 'reopened month', title); return { ok: true };
+});
+route('POST', '/api/rota/swap', 'user', async ({ body, user }) => {
+  const a = s(body.a, 40), b = s(body.b, 40); const q = await rota();
+  const i = q.indexOf(a), j = q.indexOf(b); if (i < 0 || j < 0 || i === j) fail(400, 'Pick two different people');
+  if (user!.role !== 'admin' && user!.member !== a && user!.member !== b) fail(403, 'You can only swap your own turn');
+  [q[i], q[j]] = [q[j], q[i]]; db.kvSet('rota', q);
+  db.log(who(user), 'swapped bazar turn', `${a} ↔ ${b}`); return { ok: true };
+});
+route('POST', '/api/guests', 'user', async ({ body, user }) => {
+  const title = s(body.title, 40); const date = isoDate(body.date); await guardMonth(user!, title);
+  const host = s(body.host, 40) || user!.member; if (user!.role !== 'admin' && host !== user!.member) fail(403, 'You can only add your own guests');
+  const count = Number(body.count); if (!Number.isInteger(count) || count < 1 || count > 10) fail(400, 'Guests: 1 to 10 meals');
+  const m = await sheet.month(title); const d = m.days.find(x => x.date === date) ?? fail(400, 'That day is not in this month');
+  if (!m.members.includes(host)) fail(400, 'Pick a host from the sheet');
+  await sheet.setMeals(title, date, { [host]: (d!.meals[host] ?? 0) + count });
+  db.addGuest({ title, date, host, count, note: s(body.note, 80), by: user!.display });
+  db.log(who(user), 'added guest meals', `${date} ${host}+${count}`); return { ok: true };
+});
+route('DELETE', '/api/guests/:id', 'user', async ({ user, url }) => {
+  const g = db.guest(Number(url.pathname.split('/').pop())) ?? fail(404, 'No such guest');
+  if (user!.role !== 'admin' && g!.host !== user!.member) fail(403, 'Only the host or an admin can remove this');
+  await guardMonth(user!, g!.title);
+  const d = (await sheet.month(g!.title)).days.find(x => x.date === g!.date);
+  await sheet.setMeals(g!.title, g!.date, { [g!.host]: Math.max(0, (d?.meals[g!.host] ?? 0) - g!.count) });
+  db.delGuest(g!.id); db.log(who(user), 'removed guest meals', `${g!.date} ${g!.host}−${g!.count}`); return { ok: true };
+});
+route('POST', '/api/photos', 'user', async ({ body, user }) => {
+  const title = s(body.title, 40); const date = isoDate(body.date); await guardMonth(user!, title);
+  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.data ?? '')); if (!m) fail(400, 'That is not a photo');
+  const buf = Buffer.from(m![2], 'base64'); if (buf.length > 3_000_000) fail(413, 'Photo is too big');
+  mkdirSync(photoDir, { recursive: true });
+  const file = `${date}-${Date.now()}.${m![1] === 'jpeg' ? 'jpg' : m![1]}`;
+  writeFileSync(join(photoDir, file), buf);
+  db.addPhoto({ title, date, file, by: user!.display, userId: user!.id });
+  db.log(who(user), 'added bazar slip photo', `${date}`); return { ok: true };
+});
+route('GET', '/api/photos/:id', 'user', async ({ url, res }) => {
+  const p = db.photo(Number(url.pathname.split('/').pop())) ?? fail(404, 'No such photo');
+  const f = join(photoDir, p!.file); if (!existsSync(f)) fail(404, 'Photo file is missing');
+  res.writeHead(200, { 'content-type': TYPES[extname(f)] ?? 'image/jpeg', 'cache-control': 'private, max-age=86400' });
+  createReadStream(f).pipe(res);
+});
+route('DELETE', '/api/photos/:id', 'user', async ({ url, user }) => {
+  const p = db.photo(Number(url.pathname.split('/').pop())) ?? fail(404, 'No such photo');
+  if (user!.role !== 'admin' && p!.userId !== user!.id) fail(403, 'Only the person who added it or an admin can remove it');
+  try { unlinkSync(join(photoDir, p!.file)); } catch { /* already gone */ }
+  db.delPhoto(p!.id); return { ok: true };
+});
+route('POST', '/api/claims', 'user', async ({ body, user }) => {
+  const title = s(body.title, 40); await guardMonth(user!, title);
+  if (!user!.member) fail(400, 'Your login is not linked to a name in the sheet yet');
+  const expr = amountExpr(body.expr); const date = isoDate(body.date);
+  const txid = s(body.txid, 40); const method = s(body.method, 20) || 'bKash';
+  if (method !== 'Cash' && !txid) fail(400, `Write the ${method} transaction ID`);
+  db.addClaim({ userId: user!.id, member: user!.member, title, date, expr, type: s(body.type, 30) || 'House Bill', method, txid, note: s(body.note, 120) });
+  db.log(who(user), 'said they paid', `${user!.member} ৳${expr} ${method} ${txid}`); return { ok: true };
+});
+route('POST', '/api/claims/:id', 'admin', async ({ body, url, user }) => {
+  const c = db.claim(Number(url.pathname.split('/').pop())) ?? fail(404, 'No such payment');
+  if (c!.status !== 'pending') fail(400, 'Already decided');
+  let row: number | null = null;
+  if (body.accept === true) row = await sheet.addPayment({ date: c!.date, member: c!.member, expr: c!.expr, type: c!.type, method: c!.method, note: [c!.txid && `TrxID ${c!.txid}`, c!.note].filter(Boolean).join('. ') });
+  db.decideClaim(c!.id, body.accept === true ? 'confirmed' : 'rejected', s(body.reply, 200), user!.display, row);
+  db.log(who(user), body.accept === true ? 'confirmed payment' : 'rejected payment', `${c!.member} ৳${c!.expr} ${c!.method} ${c!.txid}`); return { ok: true };
+});
+route('GET', '/api/changes', 'user', async ({ url, user }) => {
+  const name = user!.role === 'admin' && url.searchParams.get('member') ? s(url.searchParams.get('member'), 40) : user!.member;
+  if (!name) return [];
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(^|[\\s,:(])${esc}([=+−\\-\\s:,)]|$)`, 'i');
+  return db.auditAll().filter(a => re.test(a.detail) || a.who === name).slice(0, 150);
 });
 
 // fix requests: members ask, admins accept or deny. Accepting a meal request writes it to the sheet.
@@ -418,7 +524,7 @@ async function backup(force = false) {
 }
 
 // ---------------------------------------------------------------- static files
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
 function serveStatic(req: IncomingMessage, res: ServerResponse, url: URL) {
   if (!existsSync(DIST)) { res.writeHead(500, { 'content-type': 'text/plain' }); return res.end('The app is not built yet. Run: npm run build'); }
   let p = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');

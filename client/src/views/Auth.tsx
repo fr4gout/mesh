@@ -1,6 +1,7 @@
-import { useState, type FormEvent, type ReactNode, type ChangeEvent } from 'react';
-import { api } from '../lib.ts';
-import { Logo, useToast } from '../ui.tsx';
+import { useEffect, useState, type FormEvent, type ReactNode, type ChangeEvent } from 'react';
+import { api, useResource } from '../lib.ts';
+import { Logo, Skeleton, useToast } from '../ui.tsx';
+import { useApp } from '../App.tsx';
 import { APP, HOUSE } from '../brand.ts';
 
 function Shell({ children }: { children: ReactNode }) {
@@ -69,6 +70,7 @@ export function Account({ onLogout, forced, onChanged }: { onLogout: () => void;
             <button className="btn">Save new password</button>
           </form>
         </section>
+        <Changes />
         <section className="card">
           <h2 style={{ marginBottom: 10 }}>This device</h2>
           <p className="muted" style={{ marginBottom: 14 }}>You stay logged in on this phone or PC for 60 days. On a phone, use “Add to Home Screen” from the browser menu to open it like an app.</p>
@@ -76,5 +78,21 @@ export function Account({ onLogout, forced, onChanged }: { onLogout: () => void;
         </section>
       </div>
     </>
+  );
+}
+
+/** Every change that touched your numbers: who did it and when. */
+function Changes() {
+  const { me, version } = useApp();
+  const list = useResource<{ at: string; who: string; action: string; detail: string }[]>('/api/changes', 0);
+  useEffect(() => { if (version) list.reload(); }, [version]);
+  return (
+    <section className="card span">
+      <h2 style={{ marginBottom: 4 }}>Changes to your numbers</h2>
+      <p className="muted small" style={{ marginBottom: 12 }}>Every edit that touched {me.member || 'your name'}: meals, bazar, payments and fixes, with who made it.</p>
+      {!list.data ? <Skeleton h={120} /> : list.data.length ? <ul className="changes">{list.data.map((c, i) => (
+        <li key={i}><span className="ch-at">{c.at.slice(5, 16).replace(' ', ', ')}</span><span><b>{c.who === (me.member || me.display) || c.who === me.display ? 'You' : c.who}</b> {c.action}</span><span className="muted small">{c.detail}</span></li>))}</ul>
+        : <p className="empty">No changes yet.</p>}
+    </section>
   );
 }

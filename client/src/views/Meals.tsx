@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
 import { api, dayOf, longDate, nf, tk, todayIso, weekday } from '../lib.ts';
-import { Avatar, Card, Skeleton, useToast } from '../ui.tsx';
+import { Avatar, Card, Select, Skeleton, useToast } from '../ui.tsx';
 
 export function Meals() {
   const { month, title, me, isAdmin, canWrite, reloadMonth } = useApp();
@@ -89,7 +89,8 @@ export function Meals() {
             <button className="btn ghost sm" onClick={() => set(Object.fromEntries(members.map(n => [n, 1])))}>Everyone 1</button>
             <button className="btn ghost sm" onClick={() => set(Object.fromEntries(members.map(n => [n, 2])))}>Everyone 2</button>
           </div>}
-          {day && day.guest > 0 && <p className="muted small" style={{ marginTop: 10 }}>Guest meals this day: {day.guest} (edit those in the sheet)</p>}
+          {day && day.guest > 0 && <p className="muted small" style={{ marginTop: 10 }}>Guest meals in the sheet's Guest column this day: {day.guest}</p>}
+          {date && <Guests date={date} />}
         </Card>
 
         <Card title="The month at a glance">
@@ -109,5 +110,36 @@ export function Meals() {
         </Card>
       </div>
     </>
+  );
+}
+
+/** Guest meals: added to the host's own count, so the host pays for them. */
+function Guests({ date }: { date: string }) {
+  const { month, title, me, isAdmin, canWrite, extras, reloadExtras, reloadMonth } = useApp();
+  const toast = useToast();
+  const [host, setHost] = useState(me.member);
+  const [count, setCount] = useState(1);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const list = (extras?.guests ?? []).filter(g => g.date === date);
+  const add = async () => {
+    setBusy(true);
+    try { await api('/api/guests', 'POST', { title, date, host: isAdmin ? host : me.member, count, note }); toast(`${count} guest ${count === 1 ? 'meal' : 'meals'} added to ${isAdmin ? host : me.member}`); setNote(''); setCount(1); await Promise.all([reloadExtras(), reloadMonth()]); }
+    catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const del = async (id: number) => { try { await api(`/api/guests/${id}`, 'DELETE'); toast('Guest meals removed'); await Promise.all([reloadExtras(), reloadMonth()]); } catch (e) { toast((e as Error).message, true); } };
+  return (
+    <div className="guests">
+      <div className="guests-h"><b>Guests</b><span className="muted small">Guest meals are added to the host's count, so the host pays for them.</span></div>
+      {list.length > 0 && <ul className="guest-list">{list.map(g => (
+        <li key={g.id}><Avatar name={g.host} size="sm" /><span><b>{g.host}</b> had {g.count} guest {g.count === 1 ? 'meal' : 'meals'}{g.note ? `, ${g.note}` : ''}</span>
+          {canWrite && (isAdmin || g.host === me.member) && <button className="btn ghost sm" onClick={() => del(g.id)}>Remove</button>}</li>))}</ul>}
+      {canWrite && (me.member || isAdmin) && <div className="guest-add">
+        {isAdmin ? <Select className="inline" ariaLabel="Host" value={host} onChange={setHost} options={(month?.members ?? []).map(n => ({ value: n, label: n }))} /> : <span className="muted small">For you,</span>}
+        <div className="quick-c sm"><button className="round" type="button" onClick={() => setCount(Math.max(1, count - 1))} disabled={count <= 1} aria-label="One less">−</button><b className="quick-n">{count}</b><button className="round plus" type="button" onClick={() => setCount(Math.min(10, count + 1))} aria-label="One more">+</button></div>
+        <input aria-label="Guest name (optional)" placeholder="Guest name (optional)" value={note} onChange={e => setNote(e.target.value)} />
+        <button className="btn sm" disabled={busy} onClick={add}>Add guest meals</button>
+      </div>}
+    </div>
   );
 }

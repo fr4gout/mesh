@@ -17,6 +17,11 @@ export function Settle() {
   const { month, title, me, isAdmin, reloadMonth, boot } = useApp();
   const toast = useToast();
   const [pick, setPick] = useState<string>('');
+  const { locked, reloadExtras } = useApp();
+  const toggleLock = async () => {
+    if (!locked && !confirm(`Close ${title}? Nobody can change it after this. Members can still send fix requests, and you can reopen it.`)) return;
+    try { await api('/api/lock', 'POST', { title, lock: !locked }); toast(locked ? `${title} is open again` : `${title} is closed`); await reloadExtras(); } catch (e) { toast((e as Error).message, true); }
+  };
   if (!month) return <Skeleton h={420} />;
   const rows = month.settle;
   const sum = (k: keyof (typeof rows)[number]) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
@@ -50,6 +55,10 @@ export function Settle() {
     <>
       <div className="head">
         <div><h1>Settle up</h1><p className="sub">Who owes what for {title}, and where the house money stands.</p></div>
+        <div className="actions">
+          <button className="btn ghost" onClick={() => shareSummary(month, mgrName).catch(e => toast((e as Error).message, true))}><Icon.arrow />Share summary</button>
+          {isAdmin && <button className={'btn' + (locked ? ' ghost' : '')} onClick={toggleLock}>{locked ? 'Reopen month' : 'Close month'}</button>}
+        </div>
       </div>
       <ReadOnlyNote />
 
@@ -318,4 +327,43 @@ function MgrMoney({ month, pays, manager }: { month: Month; pays: Payment[]; man
       </div>
     </div>
   );
+}
+
+/** Draws everyone's bill as one clean image and shares it (phone) or downloads it (PC). */
+async function shareSummary(m: Month, manager: string) {
+  const rows = [...m.settle].sort((a, b) => b.total - a.total);
+  const W = 1080, rowH = 74, top = 300, H = top + rows.length * rowH + 210;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d')!;
+  await document.fonts?.ready;
+  const sign = '"Archivo Black", "DM Sans", sans-serif', body = '"DM Sans", "Hind Siliguri", sans-serif';
+  g.fillStyle = '#F4F4F2'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#FFFFFF'; g.fillRect(48, 48, W - 96, H - 96);
+  g.strokeStyle = '#E2E2DE'; g.lineWidth = 2; g.strokeRect(48, 48, W - 96, H - 96);
+  g.fillStyle = '#111'; g.font = `400 30px ${sign}`; g.fillText('MESH', 96, 120);
+  g.fillStyle = '#6E6E6E'; g.font = `500 24px ${body}`; g.fillText('New House', 196, 119);
+  g.fillStyle = '#111'; g.font = `700 52px ${body}`; g.fillText(`${m.title} bill`, 96, 196);
+  g.fillStyle = '#3A3A3A'; g.font = `500 26px ${body}`;
+  g.fillText(`Meal rate ${tk(m.kpi.rate, 2)}  ·  Bazar ${tk(m.kpi.spent)}  ·  ${nf(m.kpi.meals)} ${m.kpi.meals === 1 ? "meal" : "meals"}`, 96, 244);
+  g.fillStyle = '#6E6E6E'; g.font = `600 20px ${body}`; g.fillText('PERSON', 96, top - 16); g.textAlign = 'right'; g.fillText('PAYS / GETS', W - 96, top - 16); g.textAlign = 'left';
+  rows.forEach((r, i) => {
+    const y = top + i * rowH;
+    g.fillStyle = i % 2 ? '#FFFFFF' : '#F7F7F5'; g.fillRect(72, y, W - 144, rowH);
+    g.fillStyle = '#111'; g.font = `700 30px ${body}`; g.fillText(r.name, 96, y + 46);
+    const isM = r.name.toLowerCase() === manager.toLowerCase();
+    g.fillStyle = '#6E6E6E'; g.font = `500 22px ${body}`;
+    g.fillText(isM ? 'manager, own share' : r.total > 0.5 ? `sends ${manager}` : r.total < -0.5 ? `gets back from ${manager}` : 'settled', 380, y + 45);
+    g.textAlign = 'right'; g.fillStyle = r.total > 0.5 ? '#B3261E' : '#111'; g.font = `400 34px ${sign}`;
+    g.fillText(tk(Math.abs(r.total)), W - 96, y + 49); g.textAlign = 'left';
+  });
+  const tot = rows.reduce((a, r) => a + Math.max(0, r.total), 0);
+  const yEnd = top + rows.length * rowH + 60;
+  g.strokeStyle = '#111'; g.lineWidth = 3; g.beginPath(); g.moveTo(72, yEnd - 34); g.lineTo(W - 72, yEnd - 34); g.stroke();
+  g.fillStyle = '#111'; g.font = `700 28px ${body}`; g.fillText(`${manager} collects`, 96, yEnd + 10);
+  g.textAlign = 'right'; g.font = `400 40px ${sign}`; g.fillText(tk(tot), W - 96, yEnd + 14); g.textAlign = 'left';
+  g.fillStyle = '#8A8A8A'; g.font = `500 20px ${body}`; g.fillText(`From the house sheet, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`, 96, H - 80);
+  const blob: Blob = await new Promise((ok, bad) => c.toBlob(b => (b ? ok(b) : bad(new Error('Could not make the image'))), 'image/png'));
+  const file = new File([blob], `Mesh ${m.title} bill.png`, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `${m.title} bill` }).catch(() => {}); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }

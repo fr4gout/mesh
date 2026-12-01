@@ -6,6 +6,9 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export type Role = 'admin' | 'member';
+export type Guest = { id: number; at: string; title: string; date: string; host: string; count: number; note: string; by: string };
+export type Photo = { id: number; at: string; title: string; date: string; file: string; by: string; userId: number };
+export type Claim = { id: number; at: string; userId: number; member: string; title: string; date: string; expr: string; type: string; method: string; txid: string; note: string; status: 'pending' | 'confirmed' | 'rejected'; reply: string; decidedBy: string; decidedAt: string; row: number | null };
 export type Req = { id: number; at: string; userId: number; member: string; title: string; kind: string; date: string; was: number | null; value: number | null; note: string; status: 'pending' | 'accepted' | 'denied'; reply: string; decidedBy: string; decidedAt: string };
 export type User = { id: number; username: string; display: string; member: string; role: Role; mustChange: number };
 
@@ -22,6 +25,11 @@ export function openDb(file: string) {
     CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now','localtime')), userId INTEGER NOT NULL, member TEXT NOT NULL,
       title TEXT NOT NULL, kind TEXT NOT NULL, date TEXT NOT NULL DEFAULT '', was REAL, value REAL, note TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'pending', reply TEXT NOT NULL DEFAULT '', decidedBy TEXT NOT NULL DEFAULT '', decidedAt TEXT NOT NULL DEFAULT '');
+    CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now','localtime')), title TEXT NOT NULL, date TEXT NOT NULL, host TEXT NOT NULL, count INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', by TEXT NOT NULL DEFAULT '');
+    CREATE TABLE IF NOT EXISTS photos (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now','localtime')), title TEXT NOT NULL, date TEXT NOT NULL, file TEXT NOT NULL, by TEXT NOT NULL DEFAULT '', userId INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS claims (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now','localtime')), userId INTEGER NOT NULL, member TEXT NOT NULL, title TEXT NOT NULL, date TEXT NOT NULL,
+      expr TEXT NOT NULL, type TEXT NOT NULL, method TEXT NOT NULL DEFAULT '', txid TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', reply TEXT NOT NULL DEFAULT '', decidedBy TEXT NOT NULL DEFAULT '', decidedAt TEXT NOT NULL DEFAULT '', row INTEGER);
     CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now','localtime')), who TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
   `);
 
@@ -85,6 +93,27 @@ export function openDb(file: string) {
     pending: (userId?: number) => (userId === undefined
       ? (db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status = 'pending'").get() as { n: number }).n
       : (db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status = 'pending' AND userId = ?").get(userId) as { n: number }).n),
+    kvGet<T>(k: string, def: T): T { const r = db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as { v: string } | undefined; try { return r ? JSON.parse(r.v) as T : def; } catch { return def; } },
+    kvSet(k: string, v: unknown) { db.prepare('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, JSON.stringify(v)); },
+    guests: (title: string) => db.prepare('SELECT * FROM guests WHERE title = ? ORDER BY date, id').all(title) as Guest[],
+    guest: (id: number) => db.prepare('SELECT * FROM guests WHERE id = ?').get(id) as Guest | undefined,
+    addGuest: (g: Omit<Guest, 'id' | 'at'>) => Number(db.prepare('INSERT INTO guests (title, date, host, count, note, by) VALUES (?, ?, ?, ?, ?, ?)').run(g.title, g.date, g.host, g.count, g.note, g.by).lastInsertRowid),
+    delGuest: (id: number) => { db.prepare('DELETE FROM guests WHERE id = ?').run(id); },
+    photos: (title: string) => db.prepare('SELECT * FROM photos WHERE title = ? ORDER BY date, id').all(title) as Photo[],
+    photo: (id: number) => db.prepare('SELECT * FROM photos WHERE id = ?').get(id) as Photo | undefined,
+    addPhoto: (p: Omit<Photo, 'id' | 'at'>) => Number(db.prepare('INSERT INTO photos (title, date, file, by, userId) VALUES (?, ?, ?, ?, ?)').run(p.title, p.date, p.file, p.by, p.userId).lastInsertRowid),
+    delPhoto: (id: number) => { db.prepare('DELETE FROM photos WHERE id = ?').run(id); },
+    claims: (userId?: number) => (userId === undefined
+      ? db.prepare("SELECT * FROM claims ORDER BY status = 'pending' DESC, id DESC LIMIT 200").all()
+      : db.prepare('SELECT * FROM claims WHERE userId = ? ORDER BY id DESC LIMIT 60').all(userId)) as Claim[],
+    claim: (id: number) => db.prepare('SELECT * FROM claims WHERE id = ?').get(id) as Claim | undefined,
+    addClaim: (c: Omit<Claim, 'id' | 'at' | 'status' | 'reply' | 'decidedBy' | 'decidedAt' | 'row'>) => Number(db.prepare('INSERT INTO claims (userId, member, title, date, expr, type, method, txid, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(c.userId, c.member, c.title, c.date, c.expr, c.type, c.method, c.txid, c.note).lastInsertRowid),
+    decideClaim(id: number, status: 'confirmed' | 'rejected', reply: string, by: string, row: number | null) {
+      db.prepare("UPDATE claims SET status = ?, reply = ?, decidedBy = ?, decidedAt = datetime('now','localtime'), row = ? WHERE id = ?").run(status, reply, by, row, id);
+    },
+    pendingClaims: () => (db.prepare("SELECT COUNT(*) AS n FROM claims WHERE status = 'pending'").get() as { n: number }).n,
+    auditAll: (limit = 3000) => db.prepare('SELECT at, who, action, detail FROM audit ORDER BY id DESC LIMIT ?').all(limit) as { at: string; who: string; action: string; detail: string }[],
     audit: (limit = 200) => db.prepare('SELECT at, who, action, detail FROM audit ORDER BY id DESC LIMIT ?').all(limit),
   };
 }

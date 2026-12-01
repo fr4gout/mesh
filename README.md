@@ -116,6 +116,19 @@ Then run **Update Mesh** on the PC that runs Mesh.
 2. Close Mesh there, and copy `google-key.json`, `config.json` and the `data` folder from the old PC's `mesh` folder into the new one.
 3. Start Mesh again, then run `allow-firewall.bat` once. Phones need the new PC's address.
 
+## Everyday features
+
+- **Meals today and tomorrow:** the home screen has + and − for your own meals today and tomorrow, an "I'm out tomorrow" button, and how many meals khala cooks today and tomorrow.
+- **Reminders:** a banner when you haven't marked meals by 3pm, when your bill is due in the last days of the month, and when bazar is running over last month's pace.
+- **Bazar turns:** a rota of who goes next. It moves on by itself when someone adds a trip; you can swap your turn on the Bazar page.
+- **Slip photos:** add a photo of the bazar slip when adding a trip, or later on any trip. Photos are kept on the PC in `data/photos`.
+- **I paid OHI:** members send the amount and bKash/Nagad transaction ID (or Cash). The manager taps "Got it, confirm" and it goes into the sheet's Payments Log.
+- **Guests:** on Meals, add guest meals to a host. They are added to the host's own count, so the host pays.
+- **Share summary:** on Settle up, one button makes an image of everyone's bill to send in the group.
+- **Close month:** admins close a month after settling. Nobody can change it until it is reopened; members can still send fix requests.
+- **Fix requests:** members ask for corrections; admins accept or deny. Accepted meal fixes are written to the sheet.
+- **Change history:** My account shows every change that touched your numbers and who made it.
+
 ## Who can do what
 
 | | Member | Admin |

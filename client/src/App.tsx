@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, useHash, useResource, type Boot, type Me, type Month, type Payment } from './lib.ts';
+import { api, useHash, useResource, type Boot, type Extras, type Me, type Month, type Payment } from './lib.ts';
 import { Avatar, Icon, Live, Logo, Select, Sheet, ToastHost, useStackLabels, useToast } from './ui.tsx';
 import { APP, HOUSE } from './brand.ts';
 import { Today } from './views/Today.tsx';
@@ -19,6 +19,7 @@ export type Ctx = {
   title: string; setTitle: (t: string) => void; isOpen: boolean; canWrite: boolean;
   month: Month | null; monthError: string; reloadMonth: () => Promise<void>;
   pays: Payment[] | null; reloadPays: () => Promise<void>;
+  locked: boolean; extras: Extras | null; reloadExtras: () => Promise<void>;
   reloadBoot: () => Promise<void>;
   version: number;
 };
@@ -99,6 +100,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   const key = b?.months.find(m => m.title === title)?.key ?? '';
   const month = useResource<Month>(title ? `/api/month?title=${encodeURIComponent(title)}` : null, 20000);
   const pays = useResource<Payment[]>(key ? `/api/payments?month=${key}` : null, 30000);
+  const extras = useResource<Extras>(title ? `/api/extras?title=${encodeURIComponent(title)}` : null, 30000);
   const [more, setMore] = useState(false);
   const [mini, setMini] = useState(() => { try { return localStorage.getItem('mesh.mini') === '1'; } catch { return false; } });
   const [version, setVersion] = useState(0);
@@ -106,7 +108,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   const live = useLiveSync((kind, by) => {
     clearTimeout(debounce.current);
     debounce.current = window.setTimeout(async () => {
-      await Promise.all([month.reload(), pays.reload(), boot.reload()]);
+      await Promise.all([month.reload(), pays.reload(), boot.reload(), extras.reload()]);
       setVersion(v => v + 1);
       if (kind === 'sheet') toast('Updated from the Google Sheet');
       else if (by && by !== boot.data?.me.display) toast(`${by} just made a change`);
@@ -120,7 +122,9 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   const me = b.me, isAdmin = me.role === 'admin';
   const setTitle = (t: string) => { setTitlePick(t); try { localStorage.setItem('nhl-month', t); } catch { /* ignore */ } };
   const ctx: Ctx = {
-    boot: b, me, isAdmin, title, setTitle, isOpen: title === b.open, canWrite: isAdmin || title === b.open,
+    boot: b, me, isAdmin, title, setTitle, isOpen: title === b.open, locked: !!extras.data?.locked.includes(title),
+    canWrite: !extras.data?.locked.includes(title) && (isAdmin || title === b.open),
+    extras: extras.data, reloadExtras: extras.reload,
     month: month.data, monthError: month.error, reloadMonth: month.reload,
     pays: pays.data, reloadPays: pays.reload, reloadBoot: boot.reload, version,
   };
@@ -161,7 +165,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
           <div className="side-live" data-tip={live.ok ? `Live, ${live.ago}` : 'Reconnecting'}><Live ok={live.ok} ago={live.ago} /></div>
           <nav className="tabs" aria-label="Pages">
             {groups.map(g => <div key={g} className="tab-g"><span className="tab-gl">{g}</span>
-              {nav.filter(n => n.group === g).map(n => <a key={n.id} className="tab" href={'#' + n.id} data-tip={n.label} aria-label={n.label} aria-current={view === n.id ? 'page' : undefined}><n.icon /><span className="tab-l">{n.label}</span>{n.id === 'requests' && b.pending > 0 && <span className="tab-badge">{b.pending}</span>}</a>)}
+              {nav.filter(n => n.group === g).map(n => <a key={n.id} className="tab" href={'#' + n.id} data-tip={n.label} aria-label={n.label} aria-current={view === n.id ? 'page' : undefined}><n.icon /><span className="tab-l">{n.label}</span>{n.id === 'requests' && b.pending > 0 && <span className="tab-badge">{b.pending}</span>}{n.id === 'money' && (extras.data?.pendingClaims ?? 0) > 0 && <span className="tab-badge">{extras.data!.pendingClaims}</span>}</a>)}
             </div>)}
           </nav>
           <div className="who">
@@ -212,8 +216,8 @@ function Signed({ onLogout }: { onLogout: () => void }) {
 
 /** Banner shown on pages a member can't change. */
 export function ReadOnlyNote() {
-  const { canWrite, isOpen } = useApp();
+  const { canWrite, isOpen, locked, title } = useApp();
   if (canWrite) return null;
-  return <div className="note" style={{ marginBottom: 14 }}>{isOpen ? 'View only.' : 'This month is closed. Only admins can change it.'}</div>;
+  return <div className="note lock-note" style={{ marginBottom: 14 }}>{locked ? <><b>{title} is closed.</b> Nobody can change it now. Something wrong? <a href="#requests">Send a fix request</a>.</> : isOpen ? 'View only.' : 'This is a past month. Only admins can change it.'}</div>;
 }
 export const useMembers = () => { const { month } = useApp(); return useMemo(() => month?.members ?? [], [month]); };

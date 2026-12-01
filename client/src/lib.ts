@@ -112,3 +112,25 @@ export function useHash(def: string) {
 export const monthNow = (add = 0) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + add); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
 export type Req = { id: number; at: string; userId: number; member: string; title: string; kind: string; date: string; was: number | null; value: number | null; note: string; status: 'pending' | 'accepted' | 'denied'; reply: string; decidedBy: string; decidedAt: string };
+export type Guest = { id: number; at: string; title: string; date: string; host: string; count: number; note: string; by: string };
+export type PhotoMeta = { id: number; date: string; by: string; at: string };
+export type Claim = { id: number; at: string; userId: number; member: string; title: string; date: string; expr: string; type: string; method: string; txid: string; note: string; status: 'pending' | 'confirmed' | 'rejected'; reply: string; decidedBy: string; decidedAt: string; row: number | null };
+export type Extras = { locked: string[]; rota: string[]; guests: Guest[]; photos: PhotoMeta[]; claims: Claim[]; pendingClaims: number };
+
+/** Shrinks a photo on the phone before upload: longest side 1400px, JPEG. */
+export function fileToJpeg(file: File, max = 1400, q = 0.8): Promise<string> {
+  return new Promise((ok, bad) => {
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('Could not read that photo')); };
+    img.src = url;
+  });
+}
+export const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
+export const seen = (k: string) => { try { return localStorage.getItem('mesh.seen.' + k) === '1'; } catch { return false; } };
+export const markSeen = (k: string) => { try { localStorage.setItem('mesh.seen.' + k, '1'); } catch { /* private mode */ } };

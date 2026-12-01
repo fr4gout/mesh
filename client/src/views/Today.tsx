@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../App.tsx';
-import { api, dayOf, nf, terms, tk, todayIso, useCountUp, weekday, type Month } from '../lib.ts';
-import { Avatar, Card, Icon, Money, useToast } from '../ui.tsx';
+import { addDays, api, dayOf, markSeen, nf, seen, terms, tk, todayIso, useCountUp, weekday, type Month } from '../lib.ts';
+import { Avatar, Card, Icon, Money, Select, useToast } from '../ui.tsx';
 
 
 
@@ -23,6 +23,8 @@ export function Today() {
   const todayRow = m.days.find(d => d.date === t);
 
   return (
+    <>
+    <Nudges m={m} today={t} dayNo={dayNo} n={n} mine={mine} manager={manager} />
     <div className="home">
       <header className="hero">
         <p className="hero-date">{isOpen && todayRow ? longDate(t) : m.title}</p>
@@ -34,8 +36,17 @@ export function Today() {
         {isOpen && <div className="hero-act"><a className="btn" href="#bazar"><Icon.plus />Add bazar</a><a className="btn ghost" href="#meals">All meals</a></div>}
       </header>
 
-      {isOpen && todayRow && me.member && m.members.some(x => x.toLowerCase() === me.member.toLowerCase()) &&
-        <QuickMeals date={t} name={m.members.find(x => x.toLowerCase() === me.member.toLowerCase())!} value={todayRow.meals[m.members.find(x => x.toLowerCase() === me.member.toLowerCase())!] ?? 0} house={Object.values(todayRow.meals).reduce((a, b) => a + b, 0)} />}
+      {isOpen && todayRow && (() => {
+        const myName = m.members.find(x => x.toLowerCase() === me.member.toLowerCase());
+        const tom = m.days.find(d => d.date === addDays(t, 1));
+        const sum = (d?: Month['days'][number]) => d ? Object.values(d.meals).reduce((a, b) => a + b, 0) : 0;
+        return (
+          <div className="quick-wrap">
+            {myName && <QuickMeals date={t} label="Your meals today" name={myName} value={todayRow.meals[myName] ?? 0} house={sum(todayRow)} />}
+            {myName && tom && <QuickMeals date={tom.date} label="Tomorrow" name={myName} value={tom.meals[myName] ?? 0} house={sum(tom)} out />}
+            <div className="cook"><span className="muted small">Khala cooks for</span><b>{sum(todayRow)}</b><span className="muted small">today</span>{tom && <><b>{sum(tom)}</b><span className="muted small">tomorrow</span></>}</div>
+          </div>);
+      })()}
 
       <Slip m={m} mine={mine} who={myWho?.text} name={me.member} manager={manager} />
 
@@ -48,6 +59,7 @@ export function Today() {
 
       <section className="plain bazar-sec">
         <div className="plain-h"><h2>Latest bazar</h2><a href="#bazar" className="small">All days</a></div>
+        <Rota />
         {recent.length ? <div className="list">{recent.map(d => (
           <div className="entry" key={d.date}>
             <div className="date-tag">{dayOf(d.date)}<small>{weekday(d.date)}</small></div>
@@ -59,6 +71,7 @@ export function Today() {
           </div>))}</div> : <p className="empty">No bazar yet. The first trip shows up here.</p>}
       </section>
     </div>
+    </>
   );
 }
 
@@ -72,7 +85,7 @@ function RateFigure({ v }: { v: number }) {
 }
 
 /** Your meals today, one tap away. */
-function QuickMeals({ date, name, value, house }: { date: string; name: string; value: number; house: number }) {
+function QuickMeals({ date, name, value, house, label, out }: { date: string; name: string; value: number; house: number; label: string; out?: boolean }) {
   const { title, reloadMonth, canWrite } = useApp();
   const toast = useToast();
   const [v, setV] = useState(value);
@@ -80,18 +93,19 @@ function QuickMeals({ date, name, value, house }: { date: string; name: string; 
   const timer = useRef(0);
   useEffect(() => setV(value), [value]);
   const change = (d: number) => {
-    const next = Math.max(0, Math.min(9, v + d)); if (next === v) return;
+    const next = Math.max(0, Math.min(9, v + d)); if (next === v && d !== 0) return;
     setV(next); setBump(b => b + 1);
     clearTimeout(timer.current);
     timer.current = window.setTimeout(async () => {
-      try { await api('/api/meals', 'PUT', { title, date, counts: { [name]: next } }); toast(`Saved: ${next} ${next === 1 ? 'meal' : 'meals'} today`); }
+      try { await api('/api/meals', 'PUT', { title, date, counts: { [name]: next } }); toast(`Saved: ${next} ${next === 1 ? 'meal' : 'meals'} ${out ? 'tomorrow' : 'today'}`); }
       catch (e) { toast((e as Error).message, true); setV(value); }
       reloadMonth();
     }, 700);
   };
   return (
-    <section className="quick" aria-label="Your meals today">
-      <div className="quick-t"><b>Your meals today</b><span className="muted small">{house + (v - value)} in the house</span></div>
+    <section className={'quick' + (out ? ' tomorrow' : '')} aria-label={label}>
+      <div className="quick-t"><b>{label}</b><span className="muted small">{house + (v - value)} in the house{out ? ` on ${dayOf(date)} ${weekday(date)}` : ''}</span>
+        {out && canWrite && <button className="linkish" onClick={() => change(-v)} disabled={v === 0}>{v === 0 ? "You're out" : "I'm out tomorrow"}</button>}</div>
       <div className="quick-c">
         <button className="round" onClick={() => change(-1)} disabled={!canWrite || v === 0} aria-label="One meal less">−</button>
         <span key={bump} className={'quick-n' + (bump ? ' bump' : '')} aria-live="polite">{v}</span>
@@ -223,5 +237,59 @@ export function WhoPays({ who, me, manager }: { who: Month['who']; me?: string; 
           </li>);
       })}</ul>
     </div>
+  );
+}
+
+/** Small banners: meals not marked by 3pm, bill due near month end, bazar running over last month's pace. */
+function Nudges({ m, today, dayNo, n, mine, manager }: { m: Month; today: string; dayNo: number; n: number; mine?: Month['settle'][number]; manager: string }) {
+  const { isOpen, me, boot } = useApp();
+  const [, force] = useState(0);
+  if (!isOpen) return null;
+  const items: { k: string; text: ReactNode; act?: ReactNode }[] = [];
+  const todayRow = m.days.find(d => d.date === today);
+  const myCount = todayRow && me.member ? todayRow.meals[me.member] ?? 0 : 1;
+  if (todayRow && me.member && myCount === 0 && new Date().getHours() >= 15)
+    items.push({ k: `meals-${today}`, text: <>You haven't marked any meals today.</>, act: <button className="btn sm" onClick={() => document.querySelector('.quick')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Mark meals</button> });
+  if (mine && mine.total > 0.5 && dayNo >= n - 4)
+    items.push({ k: `bill-${m.key}-${today}`, text: <>Your bill of <b>{tk(mine.total)}</b> is due to {manager} by the end of the month.</>, act: <a className="btn sm" href="#money">Tell {manager} I paid</a> });
+  const done = boot.dashboard.filter(r => r.key < m.key && r.meals >= 30).sort((a, b) => (a.key < b.key ? 1 : -1))[0];
+  if (done && dayNo >= 5 && m.kpi.meals > 0) {
+    const pace = (m.kpi.spent / dayNo) * n, lastPace = done.spent;
+    if (pace > lastPace * 1.1 || m.kpi.rate > done.rate * 1.08)
+      items.push({ k: `budget-${m.key}-${today}`, text: <>Bazar is running about <b>{tk(Math.max(0, pace - lastPace))}</b> over {done.title.split(' ')[0]}'s pace. The meal rate is <b>{tk(m.kpi.rate, 2)}</b> now, {done.title.split(' ')[0]} ended at {tk(done.rate, 2)}.</> });
+  }
+  const show = items.filter(x => !seen(x.k));
+  if (!show.length) return null;
+  return (
+    <div className="nudges">{show.map(x => (
+      <div key={x.k} className="nudge" role="status">
+        <span className="nudge-i" aria-hidden="true">!</span><p>{x.text}</p>
+        <div className="nudge-a">{x.act}<button className="icon-btn" aria-label="Hide this" onClick={() => { markSeen(x.k); force(v => v + 1); }}>×</button></div>
+      </div>))}</div>
+  );
+}
+
+/** Whose turn it is to go to the bazar. Moves on by itself when someone adds a trip. */
+export function Rota({ full = false }: { full?: boolean }) {
+  const { extras, me, isAdmin, reloadExtras } = useApp();
+  const toast = useToast();
+  const q = extras?.rota ?? [];
+  if (!q.length) return null;
+  const swap = async (a: string, b: string) => {
+    try { await api('/api/rota/swap', 'POST', { a, b }); toast(`Swapped: ${b} goes before ${a}`); await reloadExtras(); } catch (e) { toast((e as Error).message, true); }
+  };
+  if (!full) return (
+    <div className="rota-mini"><span className="muted small">Next to go</span><span className="rota-next"><Avatar name={q[0]} size="sm" /><b>{q[0]}</b></span>
+      {q.length > 1 && <span className="muted small">then {q.slice(1, 3).join(', ')}</span>}</div>);
+  return (
+    <ol className="rota">{q.map((name, i) => {
+      const mine = name.toLowerCase() === me.member.toLowerCase();
+      return (
+        <li key={name} className={(i === 0 ? 'next ' : '') + (mine ? 'me' : '')}>
+          <span className="rota-n">{i + 1}</span><Avatar name={name} size="sm" /><b>{name}</b>{mine && <em className="you">you</em>}{i === 0 && <span className="badge">next</span>}
+          {(mine || isAdmin) && q.length > 1 && <Select className="inline rota-sw" ariaLabel={`Swap ${name}'s turn`} value="" onChange={v => v && swap(name, v)}
+            options={[{ value: '', label: 'Swap with…', short: 'Swap' }, ...q.filter(x => x !== name).map(x => ({ value: x, label: x }))]} />}
+        </li>);
+    })}</ol>
   );
 }
