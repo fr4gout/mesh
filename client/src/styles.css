@@ -805,3 +805,12 @@ th:last-child, td:last-child { padding-right: 0; }
 .hero::before { opacity: .06; }
 .av { color: var(--bg) !important; }
 .you { font-style: normal; font-size: 11px; font-weight: 600; background: var(--ink); color: var(--bg); border-radius: 4px; padding: 1px 6px; }
+
+/* corners: small and consistent. Panels 6px, controls 6px, tags 4px. Only avatars and +/- stay round. */
+:root { --r: 6px; }
+.card, .kpi, .wall, .bz-form, .bk, .bz-stats, .quick, .pay-boss, .modal, .sel-list, .toast, .note, .drop, .email-box, .skel, .auth .card { border-radius: 6px; }
+@media (max-width: 900px) { .modal { border-radius: 10px 10px 0 0; } .bottom { border-radius: 10px; } .bottom .blob { border-radius: 6px; } }
+.btn, .btn.sm, .icon-btn, input, select, textarea, .sel-btn, .chip, .days button, .date-tag, .tab, .tabs .pill, .pay-row, .person, .xfer, .bk-out > div, .menu a, .menu button, .sel-list li, .live { border-radius: 6px; }
+.badge, .you, .sum-chips span, .slot, .wc thead th.td b, .pw-eye { border-radius: 4px; }
+.mcard, .slip-in { border-radius: 0; }
+.stackbar, .pay-bar, .pay-bar i, .hbar i, .spend { border-radius: 2px; }
