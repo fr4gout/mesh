@@ -989,3 +989,50 @@ main.page::after, main.page::before { opacity: 1; animation: stampIn2 .9s .3s va
 main.page::after { color: light-dark(rgba(0, 0, 0, .1), rgba(255, 255, 255, .085)); border-color: light-dark(rgba(0, 0, 0, .1), rgba(255, 255, 255, .085)); -webkit-mask: none; mask: none; }
 main.page::before { color: light-dark(rgba(0, 0, 0, .12), rgba(255, 255, 255, .1)); }
 @keyframes stampIn2 { from { scale: 1.2; } }
+
+/* ================================================================ sidebar: full and compact */
+.shell { grid-template-columns: 256px minmax(0, 1fr); transition: grid-template-columns .4s var(--ease); }
+.shell.mini { grid-template-columns: 76px minmax(0, 1fr); }
+.side { gap: 18px; padding: 20px 14px 14px; overflow: visible; z-index: 40; }
+.side .brand { position: relative; gap: 10px; padding: 0 2px 0 4px; min-height: 40px; }
+.brand-t { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; transition: opacity .25s; }
+.side-tog { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; transition: background .2s, color .2s; }
+.side-tog:hover { background: light-dark(rgba(0, 0, 0, .05), rgba(255, 255, 255, .07)); color: var(--ink); }
+.side-tog svg { width: 18px; height: 18px; }
+.side-live { padding: 0 2px; }
+.tabs { display: grid; gap: 14px; }
+.tab-g { display: grid; gap: 2px; }
+.tab-gl { padding: 0 12px 4px; font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; transition: opacity .2s; }
+.tab { position: relative; display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border-radius: 6px; color: var(--ink-2); font-weight: 500; font-size: 14.5px; white-space: nowrap; }
+.tab:hover { background: light-dark(rgba(0, 0, 0, .045), rgba(255, 255, 255, .06)); color: var(--ink); text-decoration: none; }
+.tab svg { width: 19px; height: 19px; flex: none; color: currentColor; }
+.tab[aria-current=page] { background: var(--ink); color: var(--bg); font-weight: 600; box-shadow: 0 8px 20px -12px var(--sh2); }
+.tab[aria-current=page] svg { color: var(--bg); }
+.tab-l { overflow: hidden; text-overflow: ellipsis; }
+.side .who { gap: 6px; }
+
+/* compact rail */
+.shell.mini .side { padding: 18px 12px 14px; align-items: center; }
+.shell.mini .side .brand { flex-direction: column; gap: 10px; padding: 0; }
+.shell.mini .brand-t, .shell.mini .tab-gl, .shell.mini .tab-l, .shell.mini .side .who .me-t, .shell.mini .side .who .icon-btn { display: none; }
+.shell.mini .tabs { gap: 10px; width: 100%; }
+.shell.mini .tab-g { gap: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.shell.mini .tab-g:first-child { border-top: 0; padding-top: 0; }
+.shell.mini .tab { justify-content: center; padding: 0; width: 46px; height: 44px; margin: 0 auto; }
+.shell.mini .side-month { width: 52px; }
+.shell.mini .side-month .sel-btn { padding: 0; justify-content: center; font-size: 0; min-height: 40px; }
+.shell.mini .side-month .sel-btn svg { width: 12px; height: 8px; }
+.shell.mini .side-month .sel-list { min-width: 220px; }
+.shell.mini .side-live .live { font-size: 0; gap: 0; padding: 0; width: 28px; height: 28px; justify-content: center; }
+.shell.mini .side .who { justify-content: center; padding-left: 0; padding-right: 0; width: 100%; }
+.shell.mini .side .who .me { flex: none; padding: 4px; margin: 0; }
+/* labels pop out next to the rail on hover */
+.shell.mini [data-tip] { position: relative; }
+.shell.mini [data-tip]:hover::after { content: attr(data-tip); position: absolute; left: calc(100% + 12px); top: 50%; transform: translateY(-50%); z-index: 60; white-space: nowrap; pointer-events: none;
+  padding: 6px 10px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 13px; font-weight: 600; box-shadow: 0 10px 24px -12px var(--sh2); animation: tipIn .18s var(--ease) both; }
+@keyframes tipIn { from { opacity: 0; transform: translate(-4px, -50%); } }
+.side:not(.x) .side-tog:hover::after { content: none; }
+.shell.mini .side-tog:hover::after { content: attr(data-tip); }
+@media (max-width: 900px) { .shell, .shell.mini { grid-template-columns: minmax(0, 1fr); } }
+.shell.mini .side-month .sel-btn { font-size: 13px; font-weight: 700; }
+.shell.mini .side-month .sel-btn svg { display: none; }

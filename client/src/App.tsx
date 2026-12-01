@@ -25,14 +25,14 @@ const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppCtx);
 
 const NAV = [
-  { id: 'today', label: 'Today', icon: Icon.home },
-  { id: 'meals', label: 'Meals', icon: Icon.meals },
-  { id: 'bazar', label: 'Bazar', icon: Icon.bazar },
-  { id: 'money', label: 'Payments', icon: Icon.money },
-  { id: 'settle', label: 'Settle up', icon: Icon.settle },
-  { id: 'items', label: 'Bazar items', icon: Icon.items },
-  { id: 'history', label: 'History', icon: Icon.history },
-  { id: 'admin', label: 'Admin', icon: Icon.admin, admin: true },
+  { id: 'today', label: 'Today', icon: Icon.home, group: 'Every day' },
+  { id: 'meals', label: 'Meals', icon: Icon.meals, group: 'Every day' },
+  { id: 'bazar', label: 'Bazar', icon: Icon.bazar, group: 'Every day' },
+  { id: 'money', label: 'Payments', icon: Icon.money, group: 'Every day' },
+  { id: 'settle', label: 'Settle up', icon: Icon.settle, group: 'Month end' },
+  { id: 'items', label: 'Bazar items', icon: Icon.items, group: 'Month end' },
+  { id: 'history', label: 'History', icon: Icon.history, group: 'Month end' },
+  { id: 'admin', label: 'Admin', icon: Icon.admin, admin: true, group: 'House' },
   { id: 'account', label: 'My account', icon: Icon.user, hidden: true },
 ];
 
@@ -98,6 +98,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   const month = useResource<Month>(title ? `/api/month?title=${encodeURIComponent(title)}` : null, 20000);
   const pays = useResource<Payment[]>(key ? `/api/payments?month=${key}` : null, 30000);
   const [more, setMore] = useState(false);
+  const [mini, setMini] = useState(() => { try { return localStorage.getItem('mesh.mini') === '1'; } catch { return false; } });
   const [version, setVersion] = useState(0);
   const debounce = useRef(0);
   const live = useLiveSync((kind, by) => {
@@ -127,9 +128,11 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   const bottomIds = ['today', 'meals', 'bazar', 'money'];
   const bIdx = bottomIds.indexOf(view);
   const refresh = async () => { await api('/api/refresh', 'POST').catch(() => {}); await Promise.all([month.reload(), pays.reload(), boot.reload()]); toast('Up to date with the sheet'); };
+  const toggleMini = () => setMini(v => { const n = !v; try { localStorage.setItem('mesh.mini', n ? '1' : ''); } catch { /* private mode */ } return n; });
+  const groups = [...new Set(nav.map(n => n.group))];
   const monthSelect = (
     <Select className="monthpick" ariaLabel="Month" value={title} onChange={setTitle}
-      options={b.months.map(m => ({ value: m.title, short: m.title, label: m.title === b.open ? <>{m.title} <span className="badge mint">open</span></> : m.title }))} />
+      options={b.months.map(m => ({ value: m.title, short: mini ? m.title.slice(0, 3) : m.title, label: m.title === b.open ? <>{m.title} <span className="badge mint">open</span></> : m.title }))} />
   );
 
   let page: ReactNode;
@@ -147,16 +150,19 @@ function Signed({ onLogout }: { onLogout: () => void }) {
 
   return (
     <AppCtx.Provider value={ctx}>
-      <div className="shell">
+      <div className={'shell' + (mini ? ' mini' : '')}>
         <aside className="side">
-          <div className="brand"><Logo size={38} /><div><b>{APP}</b><small>{HOUSE}</small></div></div>
-          {monthSelect}
-          <div style={{ padding: '0 6px' }}><Live ok={live.ok} ago={live.ago} /></div>
+          <div className="brand"><Logo size={36} /><div className="brand-t"><b>{APP}</b><small>{HOUSE}</small></div>
+            <button className="side-tog" onClick={toggleMini} aria-label={mini ? 'Show the full sidebar' : 'Make the sidebar small'} data-tip={mini ? 'Expand' : 'Collapse'}><Icon.panel /></button></div>
+          <div className="side-month">{monthSelect}</div>
+          <div className="side-live" data-tip={live.ok ? `Live, ${live.ago}` : 'Reconnecting'}><Live ok={live.ok} ago={live.ago} /></div>
           <nav className="tabs" aria-label="Pages">
-            {nav.map(n => <a key={n.id} className="tab" href={'#' + n.id} aria-current={view === n.id ? 'page' : undefined}><n.icon />{n.label}</a>)}
+            {groups.map(g => <div key={g} className="tab-g"><span className="tab-gl">{g}</span>
+              {nav.filter(n => n.group === g).map(n => <a key={n.id} className="tab" href={'#' + n.id} data-tip={n.label} aria-label={n.label} aria-current={view === n.id ? 'page' : undefined}><n.icon /><span className="tab-l">{n.label}</span></a>)}
+            </div>)}
           </nav>
           <div className="who">
-            <a className="me" href="#account" title="My account">
+            <a className="me" href="#account" title="My account" data-tip={me.display}>
               <Avatar name={me.member || me.display} />
               <span className="me-t">
                 <span className="me-n"><b>{me.display}</b>{isAdmin && <span className="badge admin">admin</span>}</span>
