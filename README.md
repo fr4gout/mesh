@@ -63,6 +63,21 @@ It's also in **Admin → Phones & backups**. `localhost` only works on the PC it
 3. Log in with the username and password the admin made for you. Usernames ignore capital letters, but passwords don't.
 4. Browser menu → **Add to Home screen**, so it opens like an app.
 
+**Firewall command (run once on every PC that runs Mesh).** Start → type `PowerShell` → right-click **Windows PowerShell** → **Run as administrator** → paste all of it → Enter:
+
+```powershell
+Get-NetFirewallRule -DisplayName 'Mesh*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+New-NetFirewallRule -DisplayName 'Mesh 8080' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8080 -Profile Any
+New-NetFirewallRule -DisplayName 'Mesh Node' -Direction Inbound -Action Allow -Program (Get-Command node).Source -Profile Any
+Get-NetFirewallRule -Direction Inbound -Action Block -ErrorAction SilentlyContinue | Where-Object DisplayName -like '*Node.js*' | Remove-NetFirewallRule
+Get-NetConnectionProfile | Where-Object { $_.InterfaceAlias -notmatch 'VPN|Radmin|ZeroTier|Tailscale|Hamachi|vEthernet' } | Set-NetConnectionProfile -NetworkCategory Private
+Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -match '^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))' } | ForEach-Object { "Phones open: http://$($_.IPAddress):8080" }
+```
+
+The last line prints the address to type on the phone. Then close Mesh and open it again.
+
+**Logins belong to each PC.** Accounts live in the `data` folder of the PC that runs Mesh. On a new PC either copy `data` (and `google-key.json`, `config.json`) from the old one, or make the accounts again in **Admin → People & logins**. Otherwise phones get "Wrong username or password".
+
 **If a phone can't open it**, check these in order:
 
 | Check | How |
