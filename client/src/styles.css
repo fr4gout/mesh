@@ -1036,3 +1036,12 @@ main.page::before { color: light-dark(rgba(0, 0, 0, .12), rgba(255, 255, 255, .1
 @media (max-width: 900px) { .shell, .shell.mini { grid-template-columns: minmax(0, 1fr); } }
 .shell.mini .side-month .sel-btn { font-size: 13px; font-weight: 700; }
 .shell.mini .side-month .sel-btn svg { display: none; }
+/* compact rail: live status becomes a small dot on the logo's corner */
+.brand-logo { position: relative; display: inline-grid; flex: none; }
+.brand-dot { display: none; position: absolute; right: -3px; top: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2.5px var(--bg); }
+.brand-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--ink); animation: ping 2.4s var(--ease) infinite; }
+.brand-dot.off { background: var(--coral); } .brand-dot.off::after { display: none; }
+@keyframes ping { 0% { transform: scale(1); opacity: .5; } 80%, 100% { transform: scale(2.4); opacity: 0; } }
+.shell.mini .brand-dot { display: block; }
+.shell.mini .side-live { display: none; }
+.shell:not(.mini) .brand-logo[data-tip]:hover::after { content: none; }

@@ -152,7 +152,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
     <AppCtx.Provider value={ctx}>
       <div className={'shell' + (mini ? ' mini' : '')}>
         <aside className="side">
-          <div className="brand"><Logo size={36} /><div className="brand-t"><b>{APP}</b><small>{HOUSE}</small></div>
+          <div className="brand"><span className="brand-logo" data-tip={live.ok ? `Live, ${live.ago}` : 'Reconnecting'}><Logo size={36} /><i className={'brand-dot' + (live.ok ? '' : ' off')} /></span><div className="brand-t"><b>{APP}</b><small>{HOUSE}</small></div>
             <button className="side-tog" onClick={toggleMini} aria-label={mini ? 'Show the full sidebar' : 'Make the sidebar small'} data-tip={mini ? 'Expand' : 'Collapse'}><Icon.panel /></button></div>
           <div className="side-month">{monthSelect}</div>
           <div className="side-live" data-tip={live.ok ? `Live, ${live.ago}` : 'Reconnecting'}><Live ok={live.ok} ago={live.ago} /></div>
