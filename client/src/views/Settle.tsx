@@ -173,12 +173,38 @@ function Calc({ month, pick, setPick, manager }: { month: Month; pick: string; s
             <p className="eq-f">Their bills <i>+</i> {month.dueLabel.toLowerCase()} <i>+</i> meals × meal rate <i>−</i> bazar they paid for <i>−</i> already paid</p>
             <p className="muted small">More than zero means they send that to {manager}. Less than zero means {manager} gives it back.</p>
           </div>
+          <div className="eq eq-wide">
+            <h3>Bazar, trip by trip</h3>
+            <div className="bz-split">
+              <div>
+                <span className="muted small">Spent at the bazar</span>
+                <ul className="acct-list">{month.days.filter(d => d.amount).map(d => <li key={d.date}><span>{dayOf(d.date)} {weekday(d.date)}, {d.shoppers.join(', ') || 'bazar'}</span><span>{tk(d.amount)}</span></li>)}</ul>
+                <div className="acct-t"><span>Total spent</span><b>{tk(k.spent)}</b></div>
+              </div>
+              <div>
+                <span className="muted small">Bazar money paid in</span>
+                <ul className="acct-list">{rows.filter(x => x.bazar).map(x => <li key={x.name}><span>{x.name}</span><span>{tk(x.bazar)}</span></li>)}</ul>
+                <div className="acct-t"><span>Total paid in</span><b>{tk(rows.reduce((a, x) => a + x.bazar, 0))}</b></div>
+              </div>
+              <div>
+                <span className="muted small">Meals eaten</span>
+                <ul className="acct-list">{rows.map(x => <li key={x.name}><span>{x.name}</span><span>{nf(x.meals)}</span></li>)}</ul>
+                <div className="acct-t"><span>{tk(k.spent)} ÷ {nf(k.meals)}</span><b>{tk(k.rate, 2)} a meal</b></div>
+              </div>
+            </div>
+          </div>
         </div>
       ) : r && (() => {
         const meal = month.summary.find(x => x.name.toLowerCase() === r.name.toLowerCase());
         const mealCost = meal?.mealCost ?? r.meals * k.rate;
         const bills = r.rentUtil + r.khala + r.elec + r.net;
         const mine = bills + r.due + mealCost - r.bazar - r.paid;
+        const own = (pays ?? []).filter(p => p.member.toLowerCase() === r.name.toLowerCase()).sort((x, y) => (x.date < y.date ? -1 : 1));
+        const bazarPays = own.filter(p => p.type === 'Bazar');
+        const billPays = own.filter(p => p.type !== 'Bazar');
+        const bazarOther = r.bazar - bazarPays.reduce((a, p) => a + p.amount, 0);
+        const paidOther = r.paid - billPays.reduce((a, p) => a + p.amount, 0);
+        const mealDue = mealCost - r.bazar;
         const ok = Math.abs(mine - r.total) < 1.5;
         return (
           <div className="calc-body" key={r.name}>
@@ -187,15 +213,24 @@ function Calc({ month, pick, setPick, manager }: { month: Month; pick: string; s
                 <p className="eq-m">{[['rent', r.rentUtil], ['khala', r.khala], ['electricity', r.elec], ['internet', r.net]].map(([l, v], i) => <span key={l as string}>{i ? <i> + </i> : null}{f2(v as number)} <small>{l}</small></span>)}</p>
                 <b className="steps-v">{f2(bills)}</b></div></li>
               {r.due !== 0 && <li><span className="steps-n">2</span><div><h3>{month.dueLabel}</h3><p className="eq-m">From before, written in the sheet</p><b className="steps-v">+{f2(r.due)}</b></div></li>}
-              <li><span className="steps-n">{r.due !== 0 ? 3 : 2}</span><div><h3>Meals</h3>
-                <p className="eq-m">{nf(r.meals)} {r.meals === 1 ? 'meal' : 'meals'} <i>×</i> {tk(k.rate, 2)}</p><b className="steps-v">+{f2(mealCost)}</b></div></li>
-              <li><span className="steps-n">{r.due !== 0 ? 4 : 3}</span><div><h3>Bazar they paid for</h3>
-                <p className="eq-m">Money they spent at the bazar for the house</p><b className="steps-v minus">−{f2(r.bazar)}</b></div></li>
-              <li><span className="steps-n">{r.due !== 0 ? 5 : 4}</span><div><h3>Already paid</h3>
-                <p className="eq-m">House bill money given to {manager} this month</p><b className="steps-v minus">−{f2(r.paid)}</b></div></li>
+              <li><span className="steps-n">{r.due !== 0 ? 3 : 2}</span><div className="steps-wide"><h3>Meal account</h3>
+                <div className="acct">
+                  <div className="acct-row"><span>Ate {nf(r.meals)} {r.meals === 1 ? 'meal' : 'meals'} <i>×</i> {tk(k.rate, 2)}</span><b>{f2(mealCost)}</b></div>
+                  <div className="acct-row minus"><span>Paid for bazar</span><b>−{f2(r.bazar)}</b></div>
+                  {bazarPays.length > 0 && <ul className="acct-list">{bazarPays.map(p => <li key={p.row}><span>{dayOf(p.date)} {weekday(p.date)}{p.note ? `, ${p.note}` : ''}</span><span>{tk(p.amount)}</span></li>)}
+                    {Math.abs(bazarOther) > 0.5 && <li><span>Other bazar money in the sheet</span><span>{tk(bazarOther)}</span></li>}</ul>}
+                  <div className={'acct-t ' + (mealDue > 0.5 ? 'neg' : mealDue < -0.5 ? 'pos' : '')}><span>{mealDue > 0.5 ? 'Still due for meals' : mealDue < -0.5 ? 'Paid more than eaten' : 'Meals are even'}</span><b>{mealDue < -0.5 ? '−' : '+'}{f2(Math.abs(mealDue))}</b></div>
+                </div></div></li>
+              <li><span className="steps-n">{r.due !== 0 ? 4 : 3}</span><div className="steps-wide"><h3>Already paid</h3>
+                <div className="acct">
+                  {billPays.length ? <ul className="acct-list">{billPays.map(p => <li key={p.row}><span>{dayOf(p.date)} {weekday(p.date)}, {p.type}{p.note ? `. ${p.note}` : ''}</span><span>{tk(p.amount)}</span></li>)}
+                    {Math.abs(paidOther) > 0.5 && <li><span>Other payments in the sheet</span><span>{tk(paidOther)}</span></li>}</ul>
+                    : <p className="muted small">No house bill money given to {manager} yet this month.</p>}
+                  <div className="acct-t"><span>Total paid</span><b>−{f2(r.paid)}</b></div>
+                </div></div></li>
             </ol>
             <div className={'calc-t ' + (r.total > 0.5 ? 'neg' : '')}>
-              <div><span className="muted small">{f2(bills)}{r.due ? ` + ${f2(r.due)}` : ''} + {f2(mealCost)} − {f2(r.bazar)} − {f2(r.paid)}</span>
+              <div><span className="muted small">{f2(bills)} bills{r.due ? ` + ${f2(r.due)} ${month.dueLabel.toLowerCase()}` : ''} {mealDue < 0 ? '−' : '+'} {f2(Math.abs(mealDue))} meals − {f2(r.paid)} paid</span>
                 <b>{r.total > 0.5 ? `${r.name} sends ${manager}` : r.total < -0.5 ? `${manager} gives ${r.name}` : 'All settled'}</b></div>
               <strong>{tk(Math.abs(r.total))}</strong>
             </div>
