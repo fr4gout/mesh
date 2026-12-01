@@ -1,0 +1,163 @@
+import { useState, type FormEvent } from 'react';
+import { useApp } from '../App.tsx';
+import { api, monthNow, tk, useResource, type UserRow } from '../lib.ts';
+import { Card, ConfirmButton, Icon, Skeleton, useToast } from '../ui.tsx';
+
+export function Admin() {
+  const [tab, setTab] = useState<'people' | 'house' | 'pc' | 'log'>('people');
+  return (
+    <>
+      <div className="head"><div><h1>Admin</h1><p className="sub">Logins, house settings and backups</p></div></div>
+      <div className="chips" style={{ marginBottom: 16 }} role="tablist">
+        {([['people', 'People & logins'], ['house', 'House settings'], ['pc', 'Phones & backups'], ['log', 'Activity']] as const).map(([k, l]) =>
+          <button key={k} role="tab" className="chip" aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}
+      </div>
+      <div key={tab} className="view">{tab === 'people' ? <People /> : tab === 'house' ? <House /> : tab === 'pc' ? <ThisPc /> : <Log />}</div>
+    </>
+  );
+}
+
+function People() {
+  const { me, boot } = useApp();
+  const toast = useToast();
+  const users = useResource<UserRow[]>('/api/users', 0);
+  const sheetNames = boot.settings.members.map(m => m.name).filter(Boolean);
+  const [f, setF] = useState({ username: '', display: '', member: '', role: 'member', password: '' });
+  const [reset, setReset] = useState<Record<number, string>>({});
+  if (!users.data) return <Skeleton h={300} />;
+  const add = async (e: FormEvent) => {
+    e.preventDefault();
+    try { await api('/api/users', 'POST', f); toast(`Login made for ${f.display || f.username}. Tell them the password; they'll pick their own.`); setF({ username: '', display: '', member: '', role: 'member', password: '' }); users.reload(); }
+    catch (x) { toast((x as Error).message, true); }
+  };
+  const patch = async (u: UserRow, body: object, msg: string) => { try { await api(`/api/users/${u.id}`, 'PATCH', body); toast(msg); users.reload(); } catch (x) { toast((x as Error).message, true); } };
+  const del = async (u: UserRow) => { try { await api(`/api/users/${u.id}`, 'DELETE'); toast(`${u.display} removed`); users.reload(); } catch (x) { toast((x as Error).message, true); } };
+  return (
+    <div className="grid">
+      <Card title="Who can open the app" className="span">
+        <div className="list">{users.data.map(u => (
+          <div className="entry" key={u.id} style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}>
+            <div>
+              <b>{u.display}</b> <span className={'badge' + (u.role === 'admin' ? ' admin' : '')}>{u.role}</span>{u.mustChange ? <span className="muted small"> · hasn't picked a password yet</span> : null}
+              <div className="muted small">@{u.username} · sheet name:
+                <select aria-label={`Sheet name for ${u.display}`} value={u.member} onChange={e => patch(u, { member: e.target.value }, 'Linked')} style={{ display: 'inline-block', width: 'auto', minHeight: 32, padding: '2px 28px 2px 8px', marginLeft: 6, fontSize: 14 }}>
+                  <option value="">none</option>{[...new Set([...sheetNames, u.member].filter(Boolean))].map(n => <option key={n}>{n}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="acts" style={{ flexWrap: 'wrap' }}>
+              {u.id !== me.id && <button className="btn ghost sm" onClick={() => patch(u, { role: u.role === 'admin' ? 'member' : 'admin' }, u.role === 'admin' ? 'Now a member' : 'Now an admin')}>{u.role === 'admin' ? 'Make member' : 'Make admin'}</button>}
+              <input aria-label={`New password for ${u.display}`} placeholder="new password" value={reset[u.id] ?? ''} onChange={e => setReset({ ...reset, [u.id]: e.target.value })} style={{ width: '9.5em', minHeight: 36, padding: '4px 10px', fontSize: 14 }} />
+              <button className="btn ghost sm" disabled={(reset[u.id] ?? '').length < 6} onClick={() => { patch(u, { password: reset[u.id] }, 'Password reset'); setReset({ ...reset, [u.id]: '' }); }}>Reset</button>
+              {u.id !== me.id && <ConfirmButton onConfirm={() => del(u)}>Remove</ConfirmButton>}
+            </div>
+          </div>))}</div>
+      </Card>
+      <Card title="Add a housemate" className="margin ruled">
+        <form className="form" onSubmit={add}>
+          <div className="row">
+            <label className="f">Username<input id="nu-user" autoCapitalize="none" value={f.username} onChange={e => setF({ ...f, username: e.target.value })} required placeholder="rifat" /></label>
+            <label className="f">Display name<input id="nu-display" value={f.display} onChange={e => setF({ ...f, display: e.target.value })} placeholder="Rifat vai" /></label>
+          </div>
+          <div className="row">
+            <label className="f">Name in the sheet<select id="nu-member" value={f.member} onChange={e => setF({ ...f, member: e.target.value })}><option value="">none</option>{sheetNames.map(n => <option key={n}>{n}</option>)}</select></label>
+            <label className="f">Role<select id="nu-role" value={f.role} onChange={e => setF({ ...f, role: e.target.value })}><option value="member">Member</option><option value="admin">Admin</option></select></label>
+          </div>
+          <label className="f">First password (they change it)<input id="nu-pass" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} required minLength={6} /></label>
+          <button className="btn"><Icon.plus />Add login</button>
+        </form>
+      </Card>
+      <Card title="What each role can do">
+        <div className="line"><span><b>Member</b></span><span className="muted small" style={{ textAlign: 'right' }}>Sees everything. Changes only their own meals, adds bazar, their own payments and items, in the open month.</span></div>
+        <div className="line"><span><b>Admin</b></span><span className="muted small" style={{ textAlign: 'right' }}>Everything: any month, edit or delete entries, dues, bills, rates, members, logins, backups.</span></div>
+      </Card>
+    </div>
+  );
+}
+
+function House() {
+  const { boot, reloadBoot } = useApp();
+  const toast = useToast();
+  const s = boot.settings;
+  const [g, setG] = useState({ manager: s.manager, managerFull: s.managerFull, bkash: String(+(s.bkash * 100).toFixed(3)) });
+  const last = s.rates[s.rates.length - 1];
+  const [r, setR] = useState({ from: monthNow(1), rent: String(last?.rent ?? ''), utility: String(last?.utility ?? ''), electricity: String(last?.electricity ?? ''), net: String(last?.net ?? ''), khala: String(last?.khala ?? ''), full: String(last?.full ?? 4), mealOnly: String(last?.mealOnly ?? 2), note: '' });
+  const [mem, setMem] = useState(() => Array.from({ length: 8 }, (_, i) => ({ name: s.members[i]?.name ?? '', pays: s.members[i]?.pays || (i < 4 ? 'Rent + meals + bills' : 'Meals + khala') })));
+  const [nm, setNm] = useState(monthNow(1));
+  const save = async (path: string, body: object, msg: string) => { try { await api(path, path === '/api/months' ? 'POST' : 'PUT', body); toast(msg); await reloadBoot(); } catch (x) { toast((x as Error).message, true); } };
+  return (
+    <div className="grid">
+      <Card title="Start a new month" className="margin ruled">
+        <p className="muted small" style={{ marginBottom: 12 }}>Copies the TEMPLATE tab in the sheet, names it like “January 2027” and fills in the dates. Members and rates come from below.</p>
+        <div className="row"><label className="f">Month<input id="nm-month" type="month" value={nm} onChange={e => setNm(e.target.value)} /></label>
+          <button className="btn" style={{ alignSelf: 'end' }} onClick={() => save('/api/months', { key: nm }, 'Month started in the sheet')}>Start month</button></div>
+      </Card>
+      <Card title="Manager & bKash">
+        <div className="form">
+          <div className="row">
+            <label className="f">Manager (name in sheet)<input id="hs-mgr" value={g.manager} onChange={e => setG({ ...g, manager: e.target.value })} /></label>
+            <label className="f">Full name<input id="hs-full" value={g.managerFull} onChange={e => setG({ ...g, managerFull: e.target.value })} /></label>
+          </div>
+          <label className="f">bKash cash-out charge (%)<input id="hs-bk" inputMode="decimal" value={g.bkash} onChange={e => setG({ ...g, bkash: e.target.value })} /></label>
+          <button className="btn" onClick={() => save('/api/settings/general', { manager: g.manager, managerFull: g.managerFull, bkash: Number(g.bkash) / 100 }, 'Saved to Settings')}>Save</button>
+        </div>
+      </Card>
+      <Card title="Rates" className="span">
+        <p className="muted small" style={{ marginBottom: 10 }}>A month uses the newest row on or before it. Add a row when something changes so old months never move.</p>
+        <div className="scroll"><table className="stack">
+          <thead><tr><th>From</th><th>Rent</th><th>Utility</th><th>Electricity</th><th>Net</th><th>Khala/head</th><th>Full</th><th>Meal-only</th></tr></thead>
+          <tbody>{s.rates.map(x => <tr key={x.from}><td>{x.from}</td><td>{tk(x.rent)}</td><td>{tk(x.utility)}</td><td>{tk(x.electricity)}</td><td>{tk(x.net)}</td><td>{tk(x.khala)}</td><td>{x.full}</td><td>{x.mealOnly}</td></tr>)}</tbody>
+        </table></div>
+        <div className="form" style={{ marginTop: 14 }}>
+          <div className="row">
+            <label className="f">From month<input id="rt-from" type="month" value={r.from} onChange={e => setR({ ...r, from: e.target.value })} /></label>
+            {(['rent', 'utility', 'electricity', 'net', 'khala', 'full', 'mealOnly'] as const).map(k => <label className="f" key={k}>{k === 'mealOnly' ? 'Meal-only' : k === 'full' ? 'Full boarders' : k[0].toUpperCase() + k.slice(1)}<input id={'rt-' + k} inputMode="decimal" value={r[k]} onChange={e => setR({ ...r, [k]: e.target.value })} /></label>)}
+          </div>
+          <button className="btn ghost" onClick={() => save('/api/settings/rate', r, 'Rate row saved')}>Add or replace this row</button>
+        </div>
+      </Card>
+      <Card title="Members for new months" className="span margin">
+        <p className="muted small" style={{ marginBottom: 10 }}>Order matters: the first 4 pay rent; the rest pay meals and khala (same as your sheet).</p>
+        <div className="form">{mem.map((m, i) => (
+          <div className="row" key={i}>
+            <label className="f">Slot {i + 1}<input id={'mb-' + i} value={m.name} onChange={e => setMem(mem.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} placeholder="empty" /></label>
+            <label className="f">Pays<select id={'mbp-' + i} value={m.pays} onChange={e => setMem(mem.map((x, j) => (j === i ? { ...x, pays: e.target.value } : x)))}><option>Rent + meals + bills</option><option>Meals + khala</option></select></label>
+          </div>))}
+          <button className="btn" onClick={() => save('/api/settings/members', { members: mem }, 'Members saved')}>Save members</button>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function ThisPc() {
+  const { boot } = useApp();
+  const toast = useToast();
+  const backups = useResource<{ file: string; size: number }[]>('/api/backups', 0);
+  const make = async () => { try { const r = await api<{ file: string }>('/api/backups', 'POST'); toast(`Saved ${r.file}`); backups.reload(); } catch (x) { toast((x as Error).message, true); } };
+  return (
+    <div className="grid">
+      <Card title="Open on phones" className="margin ruled">
+        <p className="muted" style={{ marginBottom: 12 }}>Phones on the same Wi-Fi as this PC open:</p>
+        {boot.lan.length ? boot.lan.map(a => <p key={a} className="fig" style={{ fontSize: 'clamp(20px,4vw,28px)', margin: '6px 0', overflowWrap: 'anywhere' }}>{a}</p>) : <p className="muted">No Wi-Fi address found on this PC.</p>}
+        <p className="muted small" style={{ marginTop: 12 }}>The PC must be on with the app running. If a phone can't connect, run allow-firewall.bat once (see README).</p>
+      </Card>
+      <Card title="Backups of the sheet" aside={<button className="btn sm" onClick={make}>Back up now</button>}>
+        <p className="muted small" style={{ marginBottom: 10 }}>A full copy of the Google Sheet is saved on this PC every day, in the backups folder. The last 30 are kept.</p>
+        {!backups.data ? <Skeleton h={80} /> : backups.data.length ? <div className="list">{backups.data.slice(0, 10).map(b => <div className="line" key={b.file}><span>{b.file}</span><span className="muted num">{Math.round(b.size / 1024)} KB</span></div>)}</div> : <p className="empty">The first backup is made a few seconds after the app starts.</p>}
+      </Card>
+    </div>
+  );
+}
+
+function Log() {
+  const log = useResource<{ at: string; who: string; action: string; detail: string }[]>('/api/audit', 30000);
+  if (!log.data) return <Skeleton h={300} />;
+  return (
+    <Card title="Who changed what" className="ruled margin">
+      {log.data.length ? <div className="list">{log.data.map((l, i) => (
+        <div className="line" key={i} style={{ alignItems: 'baseline' }}><span><b>{l.who}</b> {l.action} <span className="muted small">{l.detail}</span></span><span className="muted small num">{l.at.slice(5, 16)}</span></div>))}</div>
+        : <p className="empty">Nothing yet.</p>}
+    </Card>
+  );
+}

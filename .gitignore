@@ -1,0 +1,10 @@
+node_modules/
+client/dist/
+client/public/icon-192.png
+client/public/icon-512.png
+# secrets and private data: never commit these
+config.json
+google-key.json
+*-key.json
+data/
+backups/

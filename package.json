@@ -1,0 +1,30 @@
+{
+  "name": "new-house-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared-house meals, bazar and bills app that reads and writes the New House Google Sheet.",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "postinstall": "node scripts/icons.mjs",
+    "build": "vite build",
+    "start": "node --experimental-strip-types --disable-warning=ExperimentalWarning server/index.ts",
+    "dev": "vite",
+    "setup": "npm install && npm run build",
+    "check": "tsc -p tsconfig.server.json && tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.1.0"
+  }
+}

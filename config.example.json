@@ -1,0 +1,6 @@
+{
+  "port": 8080,
+  "sheetId": "1GjRhKd-utRQ605ixI-UAfm6yfJUEpLyWjBraGPIkksY",
+  "keyFile": "google-key.json",
+  "backupDays": 30
+}

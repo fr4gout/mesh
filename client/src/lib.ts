@@ -1,0 +1,112 @@
+import { useEffect, useRef, useState, useCallback } from 'react';
+
+// ---------------------------------------------------------------- types (mirror the server)
+export type Role = 'admin' | 'member';
+export type Me = { id: number; username: string; display: string; member: string; role: Role; mustChange: boolean };
+export type Day = { row: number; date: string; day: string; shoppers: string[]; investor: string; amount: number; expr: string; desc: string; meals: Record<string, number>; guest: number };
+export type SettleRow = { name: string; rentUtil: number; meals: number; bazar: number; balance: number; khala: number; elec: number; net: number; due: number; paid: number; total: number; totalNoMeal: number };
+export type Month = {
+  title: string; key: string;
+  kpi: { spent: number; paidIn: number; meals: number; rate: number; bills: number; cashLeft: number };
+  members: string[];
+  summary: { name: string; bazarPaid: number; mealCost: number; status: number; trips: number }[];
+  days: Day[]; settle: SettleRow[]; dueLabel: string;
+  budget: { label: string; budget: number; actual: number | null; left: number | null }[];
+  who: { name: string; amount: number; text: string }[];
+};
+export type Payment = { row: number; date: string; month: string; member: string; amount: number; type: string; method: string; note: string };
+export type Item = { row: number; date: string; month: string; item: string; category: string; qty: string; unit: string; price: number; by: string; note: string };
+export type Settings = {
+  manager: string; managerFull: string; bkash: number;
+  rates: { from: string; rent: number; utility: number; electricity: number; net: number; khala: number; full: number; mealOnly: number; note: string }[];
+  members: { name: string; pays: string }[]; types: string[]; methods: string[]; categories: string[];
+};
+export type DashRow = { title: string; key: string; spent: number; paidIn: number; meals: number; rate: number; rentUtil: number; elec: number; net: number; khala: number; total: number };
+export type Boot = { me: Me; months: { title: string; key: string }[]; open: string; settings: Settings; dashboard: DashRow[]; lan: string[] };
+export type UserRow = { id: number; username: string; display: string; member: string; role: Role; mustChange: number };
+
+// ---------------------------------------------------------------- api
+export class ApiError extends Error { status: number; constructor(s: number, m: string) { super(m); this.status = s; } }
+export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const res = await fetch(path, { method, credentials: 'same-origin', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  let j: any = null;
+  try { j = await res.json(); } catch { /* empty */ }
+  if (!res.ok) throw new ApiError(res.status, (j && j.error) || `Request failed (${res.status})`);
+  return j as T;
+}
+
+// ---------------------------------------------------------------- format
+export const tk = (n: number, d = 0) => '৳' + (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+export const nf = (n: number, d = 0) => (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+export const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+export const dayOf = (iso: string) => Number(iso.slice(8, 10));
+export const weekday = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' });
+export const longDate = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+export const short = (title: string) => title.replace(/ (\d{2})(\d{2})$/, ' ’$2');
+
+/** Same rules as the server: numbers and + - * / ( ) only. */
+export function calc(s: string): number {
+  const e = String(s || '').replace(/[\s,৳]/g, ''); if (!e) return NaN; let i = 0;
+  const num = (): number => { if (e[i] === '(') { i++; const x = add(); if (e[i++] !== ')') throw 0; return x; } if (e[i] === '-') { i++; return -num(); } const m = /^\d+(\.\d+)?/.exec(e.slice(i)); if (!m) throw 0; i += m[0].length; return +m[0]; };
+  const mul = (): number => { let x = num(); while (e[i] === '*' || e[i] === '/') { const o = e[i++]; const y = num(); x = o === '*' ? x * y : x / y; } return x; };
+  const add = (): number => { let x = mul(); while (e[i] === '+' || e[i] === '-') { const o = e[i++]; const y = mul(); x = o === '+' ? x + y : x - y; } return x; };
+  try { const x = add(); return i === e.length && Number.isFinite(x) ? Math.round(x * 100) / 100 : NaN; } catch { return NaN; }
+}
+/** "4548-260+130+50" → ["4548", "−260", "+130", "+50"] for the itemised chips. */
+export const terms = (expr: string) => (expr.match(/[+-]?[^+-]+/g) ?? []).map(t => t.replace(/^-/, '−').replace(/[()]/g, ''));
+
+// ---------------------------------------------------------------- hooks
+export function useCountUp(value: number, ms = 900) {
+  const [v, setV] = useState(value);
+  const from = useRef(value);
+  useEffect(() => {
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) { setV(value); from.current = value; return; }
+    const start = performance.now(), a = from.current, b = value;
+    let raf = 0;
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - start) / ms), e = 1 - (1 - p) ** 3;
+      setV(a + (b - a) * e);
+      if (p < 1) raf = requestAnimationFrame(tick); else from.current = b;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value, ms]);
+  return v;
+}
+
+/** Loads a resource, refreshes it every `poll` ms while the tab is visible. */
+export function useResource<T>(path: string | null, poll = 20000) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string>('');
+  const [busy, setBusy] = useState(false);
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const load = useCallback(async () => {
+    if (!pathRef.current) return;
+    const p = pathRef.current;
+    setBusy(true);
+    try { const d = await api<T>(p); if (pathRef.current === p) { setData(d); setError(''); } }
+    catch (e) { if (pathRef.current === p) setError((e as Error).message); }
+    finally { setBusy(false); }
+  }, []);
+  useEffect(() => { setData(null); load(); }, [path, load]);
+  useEffect(() => {
+    if (!poll) return;
+    const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, poll);
+    const onVis = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
+  }, [poll, load]);
+  return { data, error, busy, reload: load, setData };
+}
+
+export function useHash(def: string) {
+  const read = () => (location.hash.slice(1) || def);
+  const [h, setH] = useState(read);
+  useEffect(() => { const on = () => setH(read()); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []);
+  return h;
+}
+
+/** "yyyy-mm" for this month plus `add` months. */
+export const monthNow = (add = 0) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + add); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
