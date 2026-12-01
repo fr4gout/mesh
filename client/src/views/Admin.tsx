@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useApp } from '../App.tsx';
 import { api, monthNow, tk, useResource, type UserRow } from '../lib.ts';
-import { Card, ConfirmButton, Icon, Select, Skeleton, useToast } from '../ui.tsx';
+import { Avatar, Card, ConfirmButton, Icon, Select, Skeleton, useToast } from '../ui.tsx';
 import { GoogleSetup, type GoogleStatus } from './Google.tsx';
 
 export function Admin() {
@@ -41,31 +41,9 @@ function People() {
   const patch = async (u: UserRow, body: object, msg: string) => { try { await api(`/api/users/${u.id}`, 'PATCH', body); toast(msg); if ('password' in body) setMade({ who: u.display, username: u.username, password: String((body as { password: string }).password).trim() }); users.reload(); } catch (x) { toast((x as Error).message, true); } };
   const del = async (u: UserRow) => { try { await api(`/api/users/${u.id}`, 'DELETE'); toast(`${u.display} removed`); users.reload(); } catch (x) { toast((x as Error).message, true); } };
   return (
-    <div className="grid">
-      {made && <Card title={`Send this to ${made.who}`} className="span">
-        <p className="muted" style={{ marginBottom: 12 }}>Exactly as typed, small and capital letters matter. They'll be asked to pick their own password after logging in.</p>
-        <div className="email-box"><code style={{ whiteSpace: 'pre-wrap' }}>{creds(made, boot.lan?.[0])}</code>
-          <button className="btn ghost sm" onClick={() => navigator.clipboard?.writeText(creds(made, boot.lan?.[0])).then(() => toast('Copied. Paste it in Messenger or WhatsApp.'), () => toast('Select the text and copy it', true))}>Copy</button></div>
-        <div className="acts"><button className="btn ghost sm" onClick={() => setMade(null)}>Done</button></div>
-      </Card>}
-      <Card title="Who can open the app" className="span">
-        <div className="list">{users.data.map(u => (
-          <div className="entry user-row" key={u.id}>
-            <div>
-              <b>{u.display}</b> <span className={'badge' + (u.role === 'admin' ? ' admin' : '')}>{u.role}</span>{u.mustChange ? <span className="muted small"> · hasn't picked a password yet</span> : null}
-              <div className="muted small">@{u.username} · sheet name:
-                <Select className="inline" ariaLabel={`Sheet name for ${u.display}`} value={u.member} onChange={v => patch(u, { member: v }, 'Linked')} options={[{ value: '', label: 'none' }, ...[...new Set([...sheetNames, u.member].filter(Boolean))]]} />
-              </div>
-            </div>
-            <div className="acts" style={{ flexWrap: 'wrap' }}>
-              {u.id !== me.id && <button className="btn ghost sm" onClick={() => patch(u, { role: u.role === 'admin' ? 'member' : 'admin' }, u.role === 'admin' ? 'Now a member' : 'Now an admin')}>{u.role === 'admin' ? 'Make member' : 'Make admin'}</button>}
-              <input {...PLAIN} aria-label={`New password for ${u.display}`} placeholder="new password" value={reset[u.id] ?? ''} onChange={e => setReset({ ...reset, [u.id]: e.target.value })} style={{ width: '9.5em', minHeight: 36, padding: '4px 10px', fontSize: 14 }} />
-              <button className="btn ghost sm" disabled={(reset[u.id] ?? '').length < 6} onClick={() => { patch(u, { password: reset[u.id] }, 'Password reset'); setReset({ ...reset, [u.id]: '' }); }}>Reset</button>
-              {u.id !== me.id && <ConfirmButton onConfirm={() => del(u)}>Remove</ConfirmButton>}
-            </div>
-          </div>))}</div>
-      </Card>
-      <Card title="Add a housemate" className="margin ruled">
+    <div className="bz">
+      <section className="bz-form">
+        <h2>Add a housemate</h2>
         <form className="form" onSubmit={add}>
           <div className="row">
             <label className="f">Username<input id="nu-user" {...PLAIN} value={f.username} onChange={e => setF({ ...f, username: e.target.value })} required placeholder="rifat" /></label>
@@ -75,14 +53,42 @@ function People() {
             <label className="f">Name in the sheet<Select id="nu-member" value={f.member} onChange={v => setF({ ...f, member: v })} options={[{ value: '', label: 'none' }, ...sheetNames]} /></label>
             <label className="f">Role<Select id="nu-role" value={f.role} onChange={v => setF({ ...f, role: v })} options={[{ value: 'member', label: 'Member' }, { value: 'admin', label: 'Admin' }]} /></label>
           </div>
-          <label className="f">First password (they change it)<input id="nu-pass" {...PLAIN} value={f.password} onChange={e => setF({ ...f, password: e.target.value })} required minLength={6} /></label>
-          <button className="btn"><Icon.plus />Add login</button>
+          <label className="f">First password<input id="nu-pass" {...PLAIN} value={f.password} onChange={e => setF({ ...f, password: e.target.value })} required minLength={6} placeholder="6 or more characters" /></label>
+          <button className="btn wide"><Icon.plus />Add login</button>
+          <p className="muted small">They pick their own password the first time they log in.</p>
         </form>
-      </Card>
-      <Card title="What each role can do">
-        <div className="line"><span><b>Member</b></span><span className="muted small" style={{ textAlign: 'right' }}>Sees everything. Changes only their own meals, adds bazar, their own payments and items, in the open month.</span></div>
-        <div className="line"><span><b>Admin</b></span><span className="muted small" style={{ textAlign: 'right' }}>Everything: any month, edit or delete entries, dues, bills, rates, members, logins, backups.</span></div>
-      </Card>
+        <dl className="roles">
+          <div><dt>Member</dt><dd>Sees everything. Changes only their own meals, adds bazar, their own payments and items, in the open month.</dd></div>
+          <div><dt>Admin</dt><dd>Everything: any month, edit or delete entries, dues, bills, rates, members, logins and backups.</dd></div>
+        </dl>
+      </section>
+
+      <section className="bz-list">
+        {made && <div className="made">
+          <div className="plain-h"><h2>Send this to {made.who}</h2><button className="btn ghost sm" onClick={() => setMade(null)}>Done</button></div>
+          <p className="muted small" style={{ marginBottom: 10 }}>Exactly as typed. Small and capital letters matter.</p>
+          <div className="email-box"><code style={{ whiteSpace: 'pre-wrap' }}>{creds(made, boot.lan?.[0])}</code>
+            <button className="btn ghost sm" onClick={() => navigator.clipboard?.writeText(creds(made, boot.lan?.[0])).then(() => toast('Copied. Paste it in Messenger or WhatsApp.'), () => toast('Select the text and copy it', true))}>Copy</button></div>
+        </div>}
+        <div className="plain-h"><h2>Who can open the app</h2><span className="muted small">{users.data.length} logins</span></div>
+        <ul className="users">{users.data.map(u => (
+          <li key={u.id} className={'user' + (u.id === me.id ? ' me' : '')}>
+            <Avatar name={u.member || u.display} size="lg" />
+            <div className="user-mid">
+              <div className="pay-n"><b>{u.display}</b>{u.id === me.id && <em className="you">you</em>}<span className="badge">{u.role}</span></div>
+              <div className="muted small">@{u.username}{u.mustChange ? ', hasn’t picked a password yet' : ''}</div>
+              <div className="user-link"><span className="muted small">Sheet name</span>
+                <Select className="inline" ariaLabel={`Sheet name for ${u.display}`} value={u.member} onChange={v => patch(u, { member: v }, 'Linked')} options={[{ value: '', label: 'none' }, ...[...new Set([...sheetNames, u.member].filter(Boolean))]]} /></div>
+            </div>
+            <div className="user-acts">
+              <div className="user-pw"><input {...PLAIN} aria-label={`New password for ${u.display}`} placeholder="new password" value={reset[u.id] ?? ''} onChange={e => setReset({ ...reset, [u.id]: e.target.value })} />
+                <button className="btn ghost sm" disabled={(reset[u.id] ?? '').length < 6} onClick={() => { patch(u, { password: reset[u.id] }, 'Password reset'); setReset({ ...reset, [u.id]: '' }); }}>Reset</button></div>
+              {u.id !== me.id && <div className="user-row-b">
+                <button className="btn ghost sm" onClick={() => patch(u, { role: u.role === 'admin' ? 'member' : 'admin' }, u.role === 'admin' ? 'Now a member' : 'Now an admin')}>{u.role === 'admin' ? 'Make member' : 'Make admin'}</button>
+                <ConfirmButton onConfirm={() => del(u)}>Remove</ConfirmButton></div>}
+            </div>
+          </li>))}</ul>
+      </section>
     </div>
   );
 }
