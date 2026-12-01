@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useApp } from '../App.tsx';
 import { api, monthNow, tk, useResource, type UserRow } from '../lib.ts';
-import { Card, ConfirmButton, Icon, Skeleton, useToast } from '../ui.tsx';
+import { Card, ConfirmButton, Icon, Select, Skeleton, useToast } from '../ui.tsx';
 import { GoogleSetup, type GoogleStatus } from './Google.tsx';
 
 export function Admin() {
@@ -41,9 +41,7 @@ function People() {
             <div>
               <b>{u.display}</b> <span className={'badge' + (u.role === 'admin' ? ' admin' : '')}>{u.role}</span>{u.mustChange ? <span className="muted small"> · hasn't picked a password yet</span> : null}
               <div className="muted small">@{u.username} · sheet name:
-                <select aria-label={`Sheet name for ${u.display}`} value={u.member} onChange={e => patch(u, { member: e.target.value }, 'Linked')} style={{ display: 'inline-block', width: 'auto', minHeight: 32, padding: '2px 28px 2px 8px', marginLeft: 6, fontSize: 14 }}>
-                  <option value="">none</option>{[...new Set([...sheetNames, u.member].filter(Boolean))].map(n => <option key={n}>{n}</option>)}
-                </select>
+                <Select className="inline" ariaLabel={`Sheet name for ${u.display}`} value={u.member} onChange={v => patch(u, { member: v }, 'Linked')} options={[{ value: '', label: 'none' }, ...[...new Set([...sheetNames, u.member].filter(Boolean))]]} />
               </div>
             </div>
             <div className="acts" style={{ flexWrap: 'wrap' }}>
@@ -61,8 +59,8 @@ function People() {
             <label className="f">Display name<input id="nu-display" value={f.display} onChange={e => setF({ ...f, display: e.target.value })} placeholder="Rifat vai" /></label>
           </div>
           <div className="row">
-            <label className="f">Name in the sheet<select id="nu-member" value={f.member} onChange={e => setF({ ...f, member: e.target.value })}><option value="">none</option>{sheetNames.map(n => <option key={n}>{n}</option>)}</select></label>
-            <label className="f">Role<select id="nu-role" value={f.role} onChange={e => setF({ ...f, role: e.target.value })}><option value="member">Member</option><option value="admin">Admin</option></select></label>
+            <label className="f">Name in the sheet<Select id="nu-member" value={f.member} onChange={v => setF({ ...f, member: v })} options={[{ value: '', label: 'none' }, ...sheetNames]} /></label>
+            <label className="f">Role<Select id="nu-role" value={f.role} onChange={v => setF({ ...f, role: v })} options={[{ value: 'member', label: 'Member' }, { value: 'admin', label: 'Admin' }]} /></label>
           </div>
           <label className="f">First password (they change it)<input id="nu-pass" value={f.password} onChange={e => setF({ ...f, password: e.target.value })} required minLength={6} /></label>
           <button className="btn"><Icon.plus />Add login</button>
@@ -122,7 +120,7 @@ function House() {
         <div className="form">{mem.map((m, i) => (
           <div className="row" key={i}>
             <label className="f">Slot {i + 1}<input id={'mb-' + i} value={m.name} onChange={e => setMem(mem.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} placeholder="empty" /></label>
-            <label className="f">Pays<select id={'mbp-' + i} value={m.pays} onChange={e => setMem(mem.map((x, j) => (j === i ? { ...x, pays: e.target.value } : x)))}><option>Rent + meals + bills</option><option>Meals + khala</option></select></label>
+            <label className="f">Pays<Select id={'mbp-' + i} value={m.pays} onChange={v => setMem(mem.map((x, j) => (j === i ? { ...x, pays: v } : x)))} options={['Rent + meals + bills', 'Meals + khala']} /></label>
           </div>))}
           <button className="btn" onClick={() => save('/api/settings/members', { members: mem }, 'Members saved')}>Save members</button>
         </div>

@@ -1,9 +1,10 @@
 import { useState, type FormEvent, type ReactNode, type ChangeEvent } from 'react';
 import { api } from '../lib.ts';
-import { Stamp, useToast } from '../ui.tsx';
+import { Logo, useToast } from '../ui.tsx';
+import { APP, HOUSE } from '../brand.ts';
 
 function Shell({ children }: { children: ReactNode }) {
-  return <div className="auth"><div className="card margin ruled view"><Stamp className="" size={86} />{children}</div></div>;
+  return <div className="auth"><div className="card view"><Logo size={56} />{children}</div></div>;
 }
 
 export function Login({ onDone }: { onDone: () => void }) {
@@ -14,13 +15,13 @@ export function Login({ onDone }: { onDone: () => void }) {
   };
   return (
     <Shell>
-      <h1>New House</h1>
-      <p className="muted" style={{ marginBottom: 18 }}>The house khata. Log in with the name your admin gave you.</p>
+      <h1>{APP}</h1>
+      <p className="muted" style={{ marginBottom: 20 }}>{HOUSE}'s meals, bazar and bills. Log in with the name your admin gave you.</p>
       <form className="form" onSubmit={submit}>
         <label className="f">Username<input id="login-user" autoComplete="username" autoCapitalize="none" value={u} onChange={e => setU(e.target.value)} required /></label>
         <label className="f">Password<input id="login-pass" type="password" autoComplete="current-password" value={p} onChange={e => setP(e.target.value)} required /></label>
         <div className="hint bad" role="alert">{err}</div>
-        <button className="btn" disabled={busy}>{busy ? 'Opening…' : 'Open the khata'}</button>
+        <button className="btn" disabled={busy}>{busy ? 'Opening…' : 'Log in'}</button>
       </form>
     </Shell>
   );
@@ -59,7 +60,7 @@ export function Account({ onLogout, forced, onChanged }: { onLogout: () => void;
     <>
       <div className="head"><div><h1>My account</h1>{forced && <p className="sub">Pick your own password before you start.</p>}</div></div>
       <div className="grid">
-        <section className="card margin ruled">
+        <section className="card">
           <h2 style={{ marginBottom: 14 }}>Change password</h2>
           <form className="form" onSubmit={submit}>
             <label className="f">{forced ? 'Password your admin gave you' : 'Current password'}<input id="pw-cur" type="password" autoComplete="current-password" value={cur} onChange={e => setCur(e.target.value)} required /></label>

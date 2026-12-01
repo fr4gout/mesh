@@ -16,7 +16,7 @@ function CellInput({ value, onSave, label }: { value: number; onSave: (v: string
 }
 
 export function Settle() {
-  const { month, title, me, isAdmin, reloadMonth } = useApp();
+  const { month, title, me, isAdmin, reloadMonth, boot } = useApp();
   const toast = useToast();
   if (!month) return <Skeleton h={420} />;
   const rows = month.settle;
@@ -43,7 +43,7 @@ export function Settle() {
         <div className="scroll"><table className="stack">
           <thead><tr><th>Member</th><th>Rent+util</th><th>Meals</th><th>Bazar paid</th><th>Meal balance</th><th>Khala</th><th>Electricity</th><th>Net</th><th>{month.dueLabel}</th><th>Already paid</th><th>Total</th></tr></thead>
           <tbody>{rows.map(r => (
-            <tr key={r.name} style={r.name.toLowerCase() === me.member.toLowerCase() ? { background: 'var(--mustard-t)' } : undefined}>
+            <tr key={r.name} className={r.name.toLowerCase() === me.member.toLowerCase() ? 'me' : undefined}>
               <td>{r.name}</td><td>{nf(r.rentUtil, 2)}</td><td>{nf(r.meals)}</td><td>{nf(r.bazar)}</td>
               <td className={r.balance < 0 ? 'neg' : 'pos'}>{nf(r.balance, 2)}</td><td>{nf(r.khala)}</td><td>{nf(r.elec, 2)}</td><td>{nf(r.net, 2)}</td>
               <td>{isAdmin ? <CellInput key={title + r.name + r.due} value={r.due} label={`${month.dueLabel} for ${r.name}`} onSave={saveDue(r.name)} /> : nf(r.due)}</td>
@@ -55,7 +55,7 @@ export function Settle() {
         <p className="muted small" style={{ marginTop: 10 }}>Meal rate {tk(month.kpi.rate, 2)}. These numbers come straight from the sheet's own formulas.</p>
       </Card>
       <div className="grid" style={{ marginTop: 16 }}>
-        <Card title="Who pays whom"><WhoPays who={month.who} me={me.member} /></Card>
+        <Card title="Who pays whom"><WhoPays who={month.who} me={me.member} manager={boot.settings.manager} /></Card>
         <Card title="Bazar paid vs meals eaten"><Balance rows={month.summary.map(s => ({ name: s.name, v: s.status }))} me={me.member} /></Card>
         {month.budget.length > 0 && <Card title="Bills paid out by the manager" className="ruled">
           <div className="scroll"><table>

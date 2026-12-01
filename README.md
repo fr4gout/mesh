@@ -1,6 +1,6 @@
-# New House Ledger
+# Mesh · New House
 
-The house khata as an app: meals, bazar, payments, who-pays-whom and history, on your PC and every housemate's phone.
+Mesh (the app for the New House mess): meals, bazar, payments, who-pays-whom and history, on your PC and every housemate's phone.
 
 **The Google Sheet stays the main record.** Everything typed in the app is written straight into the sheet (same cells you'd type into), and anything you change in the sheet shows up in the app within about 20 seconds, or at once with the refresh button. The sheet's own formulas do all the maths, so the app and the sheet can never disagree.
 
@@ -37,7 +37,7 @@ From then on just double-click the **New House** shortcut on your Desktop. Keep 
 
 > The Google key is like a password for your sheet. It's saved as `google-key.json` on your PC only and is in `.gitignore`, so it never goes to GitHub.
 
-To update later: double-click `Update.bat`.
+To update later: close the Mesh window, unzip the new version over this folder (your `config.json`, `google-key.json`, `data/` and `backups/` are not in the zip, so they stay), and open it again. It rebuilds itself. If you cloned it with Git, `Update.bat` does the same.
 
 ## Phones
 
@@ -51,6 +51,10 @@ The PC must be on with New House running. To start it with Windows: press `Win +
 Tip: give the PC a fixed address in your router (DHCP reservation) so the phone link never changes.
 
 ---
+
+## Live sync
+
+Every open phone and PC keeps a live link to the app (the green **Live** dot). The app checks the sheet's last-edit time every few seconds, so a change typed straight into Google Sheets shows up everywhere in about 5 seconds, with a small "Updated from the Google Sheet" note. Changes made in the app show on everyone else's screen at once. If the Google Drive API isn't enabled, it still works by comparing the sheet's contents, just a little slower.
 
 ## Working with the sheet
 

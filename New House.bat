@@ -1,8 +1,8 @@
 @echo off
-title New House Ledger - keep this window open
+title Mesh (New House) - keep this window open
 cd /d "%~dp0"
 echo.
-echo   New House Ledger
+echo   Mesh - New House
 echo   ----------------
 where node >nul 2>nul
 if errorlevel 1 (
@@ -22,7 +22,17 @@ if not exist node_modules\vite (
   if errorlevel 1 ( pause & exit /b 1 )
   powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\shortcut.ps1"
 )
-if not exist client\dist\index.html call npm run build
+set BUILD=
+set BUILT=
+set /p BUILD=<scripts\build-id.txt
+if exist client\dist\build-id.txt set /p BUILT=<client\dist\build-id.txt
+if not "%BUILD%"=="%BUILT%" (
+  echo   Updating the app screens...
+  call npm install --no-audit --no-fund >nul
+  call npm run build
+  if errorlevel 1 ( pause & exit /b 1 )
+  copy /y scripts\build-id.txt client\dist\build-id.txt >nul
+)
 start "" /b cmd /c "timeout /t 3 /nobreak >nul & start http://localhost:8080"
 node --experimental-strip-types --disable-warning=ExperimentalWarning server\index.ts
 pause

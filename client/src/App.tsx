@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, useHash, useResource, type Boot, type Me, type Month, type Payment } from './lib.ts';
-import { Icon, Sheet, Stamp, ToastHost, useToast } from './ui.tsx';
+import { Avatar, Icon, Live, Logo, Select, Sheet, ToastHost, useToast } from './ui.tsx';
+import { APP, HOUSE } from './brand.ts';
 import { Today } from './views/Today.tsx';
 import { Meals } from './views/Meals.tsx';
 import { Bazar } from './views/Bazar.tsx';
@@ -18,6 +19,7 @@ export type Ctx = {
   month: Month | null; monthError: string; reloadMonth: () => Promise<void>;
   pays: Payment[] | null; reloadPays: () => Promise<void>;
   reloadBoot: () => Promise<void>;
+  version: number;
 };
 const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 export const useApp = () => useContext(AppCtx);
@@ -43,12 +45,12 @@ export function App() {
   const needGoogle = status && !status.google.connected && (status.setup || status.me?.role === 'admin');
   return (
     <ToastHost>
-      <Stamp />
+      <div className="glow" />
       {err ? <div className="auth"><div className="card margin"><h2>Can't reach the server</h2><p className="muted" style={{ marginTop: 8 }}>{err}. Is the app running on the PC?</p></div></div>
         : !status ? <div className="auth"><div className="skel" style={{ width: 320, height: 260 }} /></div>
         : needGoogle ? <div className="auth"><div className="card margin wide view">
-            <Stamp className="" size={70} />
-            <h1 style={{ fontSize: 32, margin: '12px 0 6px' }}>{status.setup ? 'Welcome to New House' : 'Reconnect Google'}</h1>
+            <Logo size={56} />
+            <h1 style={{ fontSize: 32, margin: '12px 0 6px' }}>{status.setup ? `Welcome to ${APP}` : 'Reconnect Google'}</h1>
             <p className="muted" style={{ marginBottom: 6 }}>{status.setup ? 'Three steps to connect the app to your Google Sheet. You only do this once.' : 'The app lost its connection to the sheet. Fix it here.'}</p>
             <GoogleSetup status={status.google} onChange={setGoogle} onContinue={check} />
           </div></div>
@@ -58,6 +60,30 @@ export function App() {
         : <Signed onLogout={check} />}
     </ToastHost>
   );
+}
+
+/** Keeps one live link to the server; it fires whenever the sheet or another device changes something. */
+function useLiveSync(onChange: (kind: string, by: string) => void) {
+  const [ok, setOk] = useState(true);
+  const [at, setAt] = useState(Date.now());
+  const [, tick] = useState(0);
+  const cb = useRef(onChange); cb.current = onChange;
+  useEffect(() => {
+    let es: EventSource | null = null, retry = 0, dead = false;
+    const open = () => {
+      es = new EventSource('/api/events');
+      es.onopen = () => setOk(true);
+      es.onmessage = e => {
+        try { const m = JSON.parse(e.data); setAt(Date.now()); if (m.kind !== 'hello') cb.current(m.kind, m.by ?? ''); } catch { /* ignore */ }
+      };
+      es.onerror = () => { setOk(false); if (es && es.readyState === EventSource.CLOSED && !dead) { es.close(); retry = window.setTimeout(open, 4000); } };
+    };
+    open();
+    const t = setInterval(() => tick(x => x + 1), 5000);
+    return () => { dead = true; es?.close(); clearTimeout(retry); clearInterval(t); };
+  }, []);
+  const s = Math.round((Date.now() - at) / 1000);
+  return { ok, ago: s < 8 ? 'just now' : s < 60 ? `${Math.round(s / 5) * 5}s ago` : `${Math.round(s / 60)}m ago` };
 }
 
 function Signed({ onLogout }: { onLogout: () => void }) {
@@ -71,6 +97,17 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   const month = useResource<Month>(title ? `/api/month?title=${encodeURIComponent(title)}` : null, 20000);
   const pays = useResource<Payment[]>(key ? `/api/payments?month=${key}` : null, 30000);
   const [more, setMore] = useState(false);
+  const [version, setVersion] = useState(0);
+  const debounce = useRef(0);
+  const live = useLiveSync((kind, by) => {
+    clearTimeout(debounce.current);
+    debounce.current = window.setTimeout(async () => {
+      await Promise.all([month.reload(), pays.reload(), boot.reload()]);
+      setVersion(v => v + 1);
+      if (kind === 'sheet') toast('Updated from the Google Sheet');
+      else if (by && by !== boot.data?.me.display) toast(`${by} just made a change`);
+    }, 350);
+  });
   useEffect(() => { setMore(false); window.scrollTo({ top: 0 }); }, [route]);
 
   if (boot.error && !b) return <div className="auth"><div className="card margin"><h2>Couldn't load the sheet</h2><p className="muted" style={{ margin: '8px 0 14px' }}>{boot.error}</p><button className="btn" onClick={boot.reload}>Try again</button></div></div>;
@@ -81,7 +118,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   const ctx: Ctx = {
     boot: b, me, isAdmin, title, setTitle, isOpen: title === b.open, canWrite: isAdmin || title === b.open,
     month: month.data, monthError: month.error, reloadMonth: month.reload,
-    pays: pays.data, reloadPays: pays.reload, reloadBoot: boot.reload,
+    pays: pays.data, reloadPays: pays.reload, reloadBoot: boot.reload, version,
   };
   const logout = async () => { await api('/api/logout', 'POST').catch(() => {}); onLogout(); };
   const nav = NAV.filter(n => (!n.admin || isAdmin) && !n.hidden);
@@ -90,9 +127,8 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   const bIdx = bottomIds.indexOf(view);
   const refresh = async () => { await api('/api/refresh', 'POST').catch(() => {}); await Promise.all([month.reload(), pays.reload(), boot.reload()]); toast('Up to date with the sheet'); };
   const monthSelect = (
-    <select className="monthpick" aria-label="Month" value={title} onChange={e => setTitle(e.target.value)}>
-      {b.months.map(m => <option key={m.key} value={m.title}>{m.title}</option>)}
-    </select>
+    <Select className="monthpick" ariaLabel="Month" value={title} onChange={setTitle}
+      options={b.months.map(m => ({ value: m.title, short: m.title, label: m.title === b.open ? <>{m.title} <span className="badge mint">open</span></> : m.title }))} />
   );
 
   let page: ReactNode;
@@ -112,28 +148,34 @@ function Signed({ onLogout }: { onLogout: () => void }) {
     <AppCtx.Provider value={ctx}>
       <div className="shell">
         <aside className="side">
-          <div className="brand"><Stamp className="" size={40} /><div><b>New House</b><small>House khata</small></div></div>
+          <div className="brand"><Logo size={38} /><div><b>{APP}</b><small>{HOUSE}</small></div></div>
           {monthSelect}
+          <div style={{ padding: '0 6px' }}><Live ok={live.ok} ago={live.ago} /></div>
           <nav className="tabs" aria-label="Pages">
             {nav.map(n => <a key={n.id} className="tab" href={'#' + n.id} aria-current={view === n.id ? 'page' : undefined}><n.icon />{n.label}</a>)}
           </nav>
           <div className="who">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <a href="#account" style={{ color: 'inherit', textDecoration: 'none' }}><b>{me.display}</b> {isAdmin && <span className="badge admin">admin</span>}<br /><span className="muted small">{me.member || 'no member linked'}</span></a>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button className={'icon-btn' + (month.busy ? ' spin' : '')} onClick={refresh} aria-label="Refresh from the sheet"><Icon.refresh /></button>
-                <button className="icon-btn" onClick={logout} aria-label="Log out"><Icon.out /></button>
-              </div>
-            </div>
+            <a className="me" href="#account" title="My account">
+              <Avatar name={me.member || me.display} />
+              <span className="me-t">
+                <span className="me-n"><b>{me.display}</b>{isAdmin && <span className="badge admin">admin</span>}</span>
+                <span className="muted small">{me.member && me.member !== me.display ? me.member : '@' + me.username}</span>
+              </span>
+            </a>
+            <button className="icon-btn" onClick={logout} aria-label="Log out" title="Log out"><Icon.out /></button>
           </div>
         </aside>
 
         <div>
           <header className="top">
-            <div className="brand"><Stamp className="" size={34} /><b>New House</b></div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {monthSelect}
-              <button className={'icon-btn' + (month.busy ? ' spin' : '')} onClick={refresh} aria-label="Refresh from the sheet"><Icon.refresh /></button>
+            <a className="brand" href="#today" aria-label={`${APP} home`}>
+              <Logo size={34} />
+              <div><b>{APP}<span className={'dot' + (live.ok ? '' : ' off')} title={live.ok ? 'Live' : 'Reconnecting'} /></b><small>{HOUSE}</small></div>
+            </a>
+            <div className="top-r">
+              <Select className="monthpick" ariaLabel="Month" value={title} onChange={setTitle} align="right"
+                options={b.months.map(m => ({ value: m.title, short: m.title.replace(/^(\S{3})\S*/, '$1'), label: m.title === b.open ? <>{m.title} <span className="badge mint">open</span></> : m.title }))} />
+              <a href="#account" className="me-btn" aria-label="My account"><Avatar name={me.member || me.display} /></a>
             </div>
           </header>
           <main className="page">
@@ -144,7 +186,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
         <nav className="bottom" aria-label="Pages">
           {bIdx >= 0 && <span className="blob" style={{ transform: `translateX(${bIdx * 100}%)` }} />}
           {bottomIds.map(id => { const n = NAV.find(x => x.id === id)!; return <a key={id} href={'#' + id} aria-current={view === id ? 'page' : undefined}><n.icon />{n.label === 'Payments' ? 'Money' : n.label}</a>; })}
-          <button onClick={() => setMore(true)} aria-current={bIdx < 0 ? 'page' : undefined} style={bIdx < 0 ? { color: 'var(--spruce)' } : undefined}><Icon.more />More</button>
+          <button onClick={() => setMore(true)} aria-current={bIdx < 0 ? 'page' : undefined} style={bIdx < 0 ? { color: 'var(--mint)' } : undefined}><Icon.more />More</button>
         </nav>
         <Sheet open={more} onClose={() => setMore(false)} label="More pages">
           <div className="menu">

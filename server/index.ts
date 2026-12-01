@@ -1,4 +1,4 @@
-// New House Ledger server. Run with: npm start (Node 22.6+; Node 24 recommended).
+// Mesh server (New House). Run with: npm start (Node 22.6+; Node 24 recommended).
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { join, extname, resolve, normalize } from 'node:path';
@@ -166,6 +166,7 @@ route('POST', '/api/password', 'user', async ({ body, user, res }) => {
   return { ok: true };
 });
 
+route('GET', '/api/sync', 'user', async () => ({ version: sync.version, at: sync.at, mode: sync.mode }));
 route('GET', '/api/boot', 'user', async ({ user }) => {
   const [months, settings, dashboard] = await Promise.all([sheet.months(), sheet.settings(), sheet.dashboard()]);
   return { me: pub(user), months, open: months[0]?.title ?? '', settings, dashboard, lan: user!.role === 'admin' ? lanAddresses() : [] };
@@ -326,6 +327,39 @@ route('GET', '/api/backups', 'admin', async () => listBackups());
 route('POST', '/api/backups', 'admin', async ({ user }) => { const f = await backup(true); db.log(who(user), 'made a backup', f); return { file: f }; });
 route('POST', '/api/refresh', 'user', async () => { if (live) live.invalidate(); else await connect(); return { ok: true }; });
 
+// ---------------------------------------------------------------- live sync
+// Every open app keeps one /api/events stream. When the sheet changes (edited in Google
+// Sheets or through the app), the server tells every device to reload at once.
+const streams = new Set<ServerResponse>();
+const sync = { version: 0, at: Date.now(), mode: 'drive' as 'drive' | 'hash', last: '', quietUntil: 0 };
+function broadcast(kind: 'sheet' | 'app', by = '') {
+  sync.version++; sync.at = Date.now();
+  if (kind === 'app') sync.quietUntil = Date.now() + 9000; // our own write will also bump the sheet's edit time
+  const msg = `data: ${JSON.stringify({ kind, by, version: sync.version, at: sync.at })}\n\n`;
+  for (const r of streams) r.write(msg);
+}
+route('GET', '/api/events', 'user', async ({ req, res }) => {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+  res.write(`retry: 3000\ndata: ${JSON.stringify({ kind: 'hello', version: sync.version, at: sync.at })}\n\n`);
+  streams.add(res);
+  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  req.on('close', () => { clearInterval(ping); streams.delete(res); });
+  return new Promise<void>(() => {}); // stays open
+});
+async function watch() {
+  if (!live) return;
+  try {
+    let mark: string;
+    if (sync.mode === 'drive') {
+      try { mark = await live.modifiedTime(); }
+      catch { sync.mode = 'hash'; console.log('  Live sync: Drive API not available, checking the sheet contents instead (slightly slower).'); return; }
+    } else mark = await live.fingerprint();
+    if (sync.last && mark !== sync.last && Date.now() > sync.quietUntil) { live.invalidate(); broadcast('sheet'); }
+    sync.last = mark;
+  } catch { /* network blip: try again next tick */ }
+}
+setInterval(watch, 4000);
+
 // ---------------------------------------------------------------- backups
 const backupDir = join(ROOT, 'backups');
 function listBackups() {
@@ -373,7 +407,10 @@ const server = createServer(async (req, res) => {
     if (r!.auth === 'admin' && user!.role !== 'admin') fail(403, 'Only admins can do that');
     if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) fail(403, 'Blocked');
     const body = req.method === 'GET' ? {} : await readBody(req);
-    send(res, 200, await r!.fn({ req, res, url, user, body }) ?? { ok: true });
+    const out = await r!.fn({ req, res, url, user, body });
+    if (res.headersSent) return; // event stream
+    send(res, 200, out ?? { ok: true });
+    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 502;
     if (!(e instanceof HttpError)) console.error(new Date().toISOString(), e);
@@ -382,11 +419,11 @@ const server = createServer(async (req, res) => {
 });
 
 server.on('error', (e: NodeJS.ErrnoException) => {
-  if (e.code === 'EADDRINUSE') { console.log(`\n  New House Ledger is already running at http://localhost:${PORT}\n`); process.exit(0); }
+  if (e.code === 'EADDRINUSE') { console.log(`\n  Mesh is already running at http://localhost:${PORT}\n`); process.exit(0); }
   throw e;
 });
 server.listen(PORT, '0.0.0.0', async () => {
-  console.log('\n  New House Ledger is running. Keep this window open.');
+  console.log('\n  Mesh (New House) is running. Keep this window open.');
   console.log(`  On this PC:     http://localhost:${PORT}`);
   for (const a of lanAddresses()) console.log(`  On phones (same Wi-Fi): ${a}`);
   await connect();

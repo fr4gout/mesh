@@ -1,13 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
 import { api, calc, dayOf, tk, todayIso, useResource, weekday, type Item } from '../lib.ts';
-import { Card, ConfirmButton, Skeleton, useToast } from '../ui.tsx';
+import { Card, ConfirmButton, Select, Skeleton, useToast } from '../ui.tsx';
 import { AmountField } from './Bazar.tsx';
 
 export function Items() {
-  const { month, me, isAdmin, canWrite, boot } = useApp();
+  const { month, me, isAdmin, canWrite, boot, version } = useApp();
   const toast = useToast();
   const items = useResource<Item[]>(month ? `/api/items?month=${month.key}` : null, 60000);
+  useEffect(() => { if (version) items.reload(); }, [version]);
   const cats = boot.settings.categories.length ? boot.settings.categories : ['Others'];
   const [f, setF] = useState({ date: '', item: '', category: cats[0], qty: '', unit: 'kg', price: '', by: me.member, note: '' });
   if (!month || !items.data) return <Skeleton h={420} />;
@@ -32,13 +33,13 @@ export function Items() {
         {canWrite && <Card title="Add an item" className="margin ruled">
           <form className="form" onSubmit={add}>
             <div className="row">
-              <label className="f">Day<select id="it-date" value={date} onChange={e => setF({ ...f, date: e.target.value })}>{month.days.map(d => <option key={d.date} value={d.date}>{dayOf(d.date)} {weekday(d.date)}</option>)}</select></label>
+              <label className="f">Day<Select id="it-date" value={date} onChange={v => setF({ ...f, date: v })} options={month.days.map(d => ({ value: d.date, label: `${dayOf(d.date)} ${weekday(d.date)}` }))} /></label>
               <label className="f">Item<input id="it-item" value={f.item} onChange={e => setF({ ...f, item: e.target.value })} required placeholder="Rice" /></label>
             </div>
-            <label className="f">Category<select id="it-cat" value={f.category} onChange={e => setF({ ...f, category: e.target.value })}>{cats.map(c => <option key={c}>{c}</option>)}</select></label>
+            <label className="f">Category<Select id="it-cat" value={f.category} onChange={v => setF({ ...f, category: v })} options={cats} /></label>
             <div className="row">
               <label className="f">Qty<input id="it-qty" inputMode="decimal" value={f.qty} onChange={e => setF({ ...f, qty: e.target.value })} placeholder="5" /></label>
-              <label className="f">Unit<select id="it-unit" value={f.unit} onChange={e => setF({ ...f, unit: e.target.value })}>{['kg', 'g', 'litre', 'pcs', 'dozen', 'hali', 'packet', 'bundle'].map(u => <option key={u}>{u}</option>)}</select></label>
+              <label className="f">Unit<Select id="it-unit" value={f.unit} onChange={v => setF({ ...f, unit: v })} options={['kg', 'g', 'litre', 'pcs', 'dozen', 'hali', 'packet', 'bundle']} /></label>
             </div>
             <AmountField id="it-price" label="Price (৳)" value={f.price} onChange={v => setF({ ...f, price: v })} placeholder="380" />
             <button className="btn" disabled={!f.item || !f.price}>Add item</button>

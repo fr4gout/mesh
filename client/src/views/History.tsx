@@ -26,13 +26,13 @@ function Trend({ rows }: { rows: DashRow[] }) {
         {rows.map((r, i) => {
           const x = pad.l + bw * i + bw * 0.18, bh = H - pad.b - y(r.spent);
           return <g key={r.key}>
-            <rect className="b" x={x} y={y(r.spent)} width={bw * 0.64} height={Math.max(0, bh)} rx={6} style={{ animationDelay: `${i * 70}ms`, opacity: r.meals < 30 ? 0.45 : 1 }} />
+            <rect className="bar" x={x} y={y(r.spent)} width={bw * 0.64} height={Math.max(0, bh)} rx={6} style={{ animationDelay: `${i * 70}ms`, opacity: r.meals < 30 ? 0.45 : 1 }} />
             <text x={x + bw * 0.32} y={H - 10} textAnchor="middle">{w < 520 ? r.title.slice(0, 3) : short(r.title)}</text>
-            <text x={x + bw * 0.32} y={y(r.spent) - 6} textAnchor="middle" className="lab">{w < 520 ? `${Math.round(r.spent / 1000)}k` : tk(r.spent)}</text>
+            <text x={x + bw * 0.32} y={y(r.spent) - 6} textAnchor="middle" className="val">{w < 520 ? `${Math.round(r.spent / 1000)}k` : tk(r.spent)}</text>
           </g>;
         })}
-        {pts.length > 1 && <polyline points={pts.map(p => `${p.x},${yr(p.r.rate)}`).join(' ')} fill="none" stroke="var(--mustard)" strokeWidth={2.5} strokeLinejoin="round" />}
-        {pts.map(p => <g key={p.r.key}><circle cx={p.x} cy={yr(p.r.rate)} r={5} fill="var(--sheet)" stroke="var(--mustard)" strokeWidth={2.5} /><text x={p.x + 8} y={yr(p.r.rate) - 8} style={{ fill: 'var(--ink)', fontWeight: 700 }}>{nf(p.r.rate, 1)}</text></g>)}
+        {pts.length > 1 && <polyline points={pts.map(p => `${p.x},${yr(p.r.rate)}`).join(' ')} fill="none" stroke="var(--amber)" strokeWidth={2.5} strokeLinejoin="round" />}
+        {pts.map(p => <g key={p.r.key}><circle cx={p.x} cy={yr(p.r.rate)} r={5} fill="var(--s1)" stroke="var(--amber)" strokeWidth={2.5} /><text x={p.x + 8} y={yr(p.r.rate) - 8} style={{ fill: 'var(--ink)', fontWeight: 700 }}>{nf(p.r.rate, 1)}</text></g>)}
       </svg>
     </div>
   );
@@ -52,7 +52,7 @@ export function History() {
       </Card>
       <div className="grid stagger" style={{ marginTop: 16 }}>
         {rows.slice().reverse().map((r, i) => (
-          <section key={r.key} className="card ruled" style={{ ['--i' as string]: i }}>
+          <section key={r.key} className="card" style={{ ['--i' as string]: i }}>
             <div className="card-h"><h2>{r.title}</h2><button className="btn ghost sm" onClick={() => open(r.title)}>Open</button></div>
             <div className="line"><span className="muted">Bazar spent</span><b className="num">{tk(r.spent)}</b></div>
             <div className="line"><span className="muted">Meals · rate</span><b className="num">{nf(r.meals)} · {tk(r.rate, 2)}</b></div>

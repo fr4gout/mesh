@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
 import { api, dayOf, longDate, nf, tk, todayIso, weekday } from '../lib.ts';
-import { Card, Skeleton, useToast } from '../ui.tsx';
+import { Avatar, Card, Skeleton, useToast } from '../ui.tsx';
 
 export function Meals() {
   const { month, title, me, isAdmin, canWrite, reloadMonth } = useApp();
@@ -78,7 +78,7 @@ export function Meals() {
             const v = count(date, n), ok = mayEdit(n);
             return (
               <div className="step" key={n}>
-                <span style={{ fontWeight: 700 }}>{n}{n === me.member && <span className="muted small"> · you</span>}</span>
+                <span><Avatar name={n} />{n}{n === me.member && <span className="muted small">you</span>}</span>
                 <button className="round" disabled={!ok || v <= 0} onClick={() => set({ [n]: v - 1 })} aria-label={`One less meal for ${n}`}>−</button>
                 <span key={bump.includes(n) ? bump : 'x'} className={'n num' + (bump.includes(n) ? ' bump' : '')}>{v}</span>
                 <button className="round plus" disabled={!ok} onClick={() => set({ [n]: v + 1 })} aria-label={`One more meal for ${n}`}>+</button>

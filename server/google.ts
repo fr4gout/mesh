@@ -100,6 +100,11 @@ export function makeGoogle(c: GoogleConfig) {
         body: JSON.stringify({ requests: [{ updateSheetProperties: { properties: { sheetId, hidden: false, title }, fields: 'hidden' } }] }),
       });
     },
+    /** Last edit time of the sheet (any user, any tab). Cheap; used to notice sheet edits fast. */
+    async modifiedTime(): Promise<string> {
+      const j = await call(`${drive}?fields=modifiedTime&supportsAllDrives=true`);
+      return String(j.modifiedTime ?? '');
+    },
     async exportXlsx(): Promise<Buffer> {
       const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
       return call(`${drive}/export?mimeType=${encodeURIComponent(mime)}`, {}, true);

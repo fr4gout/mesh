@@ -7,6 +7,8 @@ type Sheet = { title: string; sheetId: number; index: number; hidden: boolean; v
 const data = JSON.parse(readFileSync(process.argv[2], 'utf8')) as { sheets: Sheet[] };
 const port = Number(process.argv[3] ?? 9999);
 export const writes: any[] = [];
+let modified = new Date().toISOString();
+const touch = () => { modified = new Date().toISOString(); };
 
 const colNum = (s: string) => s.split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 function parseRange(r: string) {
@@ -51,6 +53,9 @@ createServer(async (req, res) => {
   const json = (o: unknown, s = 200) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   try {
     if (url.pathname === '/token') return json({ access_token: 'test', expires_in: 3600 });
+    // simulate someone editing the sheet in Google Sheets: POST /__edit {range, value}
+    if (url.pathname === '/__edit') { const b = JSON.parse(body); const { sh, r1, c1 } = parseRange(b.range); setCell(sh, r1, c1, b.value); if (b.computed !== undefined) sh.values[r1][c1] = b.computed; touch(); return json({ ok: true }); }
+    if (/\/drive\/v3\/files\/[^/]+$/.test(url.pathname)) return json({ modifiedTime: modified });
     if (url.pathname.endsWith('/export')) { res.writeHead(200); return res.end(Buffer.from('PK fake xlsx')); }
     if (url.pathname.endsWith('/values:batchGet')) {
       const render = url.searchParams.get('valueRenderOption') ?? 'UNFORMATTED_VALUE';
@@ -59,13 +64,13 @@ createServer(async (req, res) => {
     if (url.pathname.endsWith('/values:batchUpdate')) {
       const b = JSON.parse(body); writes.push(b);
       for (const d of b.data) { const { sh, r1, c1 } = parseRange(d.range); d.values.forEach((row: any[], i: number) => row.forEach((v, j) => setCell(sh, r1 + i, c1 + j, v))); }
-      console.log('WRITE', JSON.stringify(b.data));
+      console.log('WRITE', JSON.stringify(b.data)); touch();
       return json({});
     }
     if (url.pathname.endsWith('/values:batchClear')) {
       const b = JSON.parse(body);
       for (const r of b.ranges) { const { sh, r1, c1, r2, c2 } = parseRange(r); for (let i = r1; i <= r2; i++) for (let j = c1; j <= c2; j++) setCell(sh, i, j, ''); }
-      console.log('CLEAR', JSON.stringify(b.ranges));
+      console.log('CLEAR', JSON.stringify(b.ranges)); touch();
       return json({});
     }
     if (url.pathname.endsWith(':batchUpdate')) {

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
 import { api, calc, dayOf, longDate, terms, tk, todayIso, weekday, type Day } from '../lib.ts';
-import { Card, Money, Sheet, Skeleton, useToast } from '../ui.tsx';
+import { Avatar, Card, Money, Select, Sheet, Skeleton, useToast } from '../ui.tsx';
 
 export function AmountField({ id, value, onChange, label = 'Amount (৳)', placeholder = 'e.g. 130+1500+110' }: { id: string; value: string; onChange: (v: string) => void; label?: string; placeholder?: string }) {
   const v = calc(value);
@@ -13,7 +13,7 @@ export function AmountField({ id, value, onChange, label = 'Amount (৳)', place
   );
 }
 export function Chips({ all, value, onChange }: { all: string[]; value: string[]; onChange: (v: string[]) => void }) {
-  return <div className="chips">{all.map(n => <button type="button" key={n} className="chip" aria-pressed={value.includes(n)} onClick={() => onChange(value.includes(n) ? value.filter(x => x !== n) : [...value, n])}>{n}</button>)}</div>;
+  return <div className="chips">{all.map(n => <button type="button" key={n} className="chip" aria-pressed={value.includes(n)} onClick={() => onChange(value.includes(n) ? value.filter(x => x !== n) : [...value, n])}><Avatar name={n} size="sm" />{n}</button>)}</div>;
 }
 
 export function Bazar() {
@@ -47,7 +47,7 @@ export function Bazar() {
         {canWrite && <Card title="Add a bazar trip" className="margin ruled">
           <form className="form" onSubmit={add}>
             <div className="row">
-              <label className="f">Day<select id="bz-date" value={theDate} onChange={e => setDate(e.target.value)}>{month.days.map(d => <option key={d.date} value={d.date}>{dayOf(d.date)} {weekday(d.date)}{d.date === t ? ' · today' : ''}</option>)}</select></label>
+              <label className="f">Day<Select id="bz-date" value={theDate} onChange={setDate} options={month.days.map(d => ({ value: d.date, label: `${dayOf(d.date)} ${weekday(d.date)}${d.date === t ? ' · today' : ''}` }))} /></label>
               <AmountField id="bz-amt" value={expr} onChange={setExpr} />
             </div>
             <div><span className="muted small" style={{ fontWeight: 700 }}>Who went</span><div style={{ marginTop: 6 }}><Chips all={month.members} value={shop} onChange={setShop} /></div></div>
@@ -62,7 +62,7 @@ export function Bazar() {
             <div className="entry" key={d.date} style={{ ['--i' as string]: Math.min(i, 12) }}>
               <div className="date-tag">{dayOf(d.date)}<small>{d.day}</small></div>
               <div>
-                <b>{d.shoppers.join(', ') || 'Bazar'}</b>{d.investor && <span className="muted small"> · paid by {d.investor}</span>}
+                <b style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>{d.shoppers.map(x => <Avatar key={x} name={x} size="sm" />)}{d.shoppers.join(', ') || 'Bazar'}</b>{d.investor && <span className="muted small"> · paid by {d.investor}</span>}
                 {d.desc && <div className="muted small">{d.desc}</div>}
                 {terms(d.expr).length > 1 && <div className="sum-chips">{terms(d.expr).map((x, j) => <span key={j}>{x}</span>)}</div>}
               </div>

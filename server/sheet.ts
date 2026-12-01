@@ -203,6 +203,8 @@ export function parseSettings(g: Grid): Settings {
 }
 
 // ---------------------------------------------------------------- the store (cache + writes)
+const hash = (t: string) => { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return h; };
+
 export function makeSheet(g: Google) {
   const cache = new Map<string, { at: number; value: unknown }>();
   const TTL = 4000;
@@ -246,7 +248,9 @@ export function makeSheet(g: Google) {
   };
 
   return {
-    tabs, months, month, payments, items, settings, dashboard, invalidate, email: g.email, exportXlsx: () => g.exportXlsx(),
+    tabs, months, month, payments, items, settings, dashboard, invalidate, email: g.email, exportXlsx: () => g.exportXlsx(), modifiedTime: () => g.modifiedTime(),
+    /** Fallback fingerprint when Drive can't be asked: open month + payments. */
+    async fingerprint() { const m = (await months())[0]; const r = await g.batchGet([...(m ? [`${q(m.title)}!A1:Z100`] : []), `'Payments Log'!B6:H600`, 'Settings!A1:J45']); return JSON.stringify(r).length + ':' + hash(JSON.stringify(r)); },
 
     async setMeal(title: string, date: string, member: string, count: number) {
       const m = await month(title);

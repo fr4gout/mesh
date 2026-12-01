@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
 import { api, calc, dayOf, nf, tk, todayIso, weekday, type Payment } from '../lib.ts';
-import { Card, ConfirmButton, Money, Sheet, Skeleton, useToast } from '../ui.tsx';
+import { Avatar, Card, ConfirmButton, Money, Select, Sheet, Skeleton, useToast } from '../ui.tsx';
 import { AmountField } from './Bazar.tsx';
 
 type Draft = { date: string; member: string; expr: string; type: string; method: string; note: string };
@@ -37,8 +37,8 @@ export function MoneyView() {
         <Card title="All payments" className="span ruled margin">
           {list.length ? <div className="list stagger">{list.map((p, i) => (
             <div className="entry" key={p.row} style={{ ['--i' as string]: Math.min(i, 12) }}>
-              <div className="date-tag">{dayOf(p.date)}<small>{weekday(p.date)}</small></div>
-              <div><b>{p.member}</b> <span className="badge">{p.type}</span>{p.method && <span className="muted small"> · {p.method}</span>}{p.note && <div className="muted small">{p.note}</div>}</div>
+              <Avatar name={p.member} size="lg" />
+              <div><b>{p.member}</b> <span className={'badge' + (p.type === 'Bazar' ? ' mint' : '')}>{p.type}</span><div className="muted small">{dayOf(p.date)} {weekday(p.date)}{p.method ? ` · ${p.method}` : ''}{p.note ? ` · ${p.note}` : ''}</div></div>
               <div><div className={'amt' + (p.amount < 0 ? ' neg' : '')}>{tk(p.amount)}</div>
                 {isAdmin && <div className="acts"><button className="btn ghost sm" onClick={() => setEdit(p)}>Edit</button><ConfirmButton onConfirm={() => del(p)}>Delete</ConfirmButton></div>}</div>
             </div>))}</div> : <p className="empty">No payments yet this month.</p>}
@@ -73,14 +73,14 @@ function PayForm({ initial, onSaved, row }: { initial: Draft; onSaved: () => Pro
     <form className="form" onSubmit={submit}>
       <div className="row">
         <label className="f">Date<input id={'pay-date' + (row ?? '')} type="date" value={f.date} onChange={e => set('date')(e.target.value)} required min={isAdmin ? undefined : month?.days[0]?.date} max={isAdmin ? undefined : month?.days[month.days.length - 1]?.date} /></label>
-        <label className="f">Who paid<select id={'pay-member' + (row ?? '')} value={f.member} disabled={!isAdmin} onChange={e => set('member')(e.target.value)}>{(isAdmin ? month?.members ?? [] : [me.member]).map(n => <option key={n}>{n}</option>)}</select></label>
+        <label className="f">Who paid<Select id={'pay-member' + (row ?? '')} value={f.member} disabled={!isAdmin} onChange={set('member')} options={(isAdmin ? month?.members ?? [] : [me.member]).map(n => ({ value: n, label: <span className="opt-av"><Avatar name={n} size="sm" />{n}</span> }))} /></label>
       </div>
       <div className="row">
         <AmountField id={'pay-amt' + (row ?? '')} value={f.expr} onChange={set('expr')} placeholder="e.g. 500 or 2670+80" />
-        <label className="f">For<select id={'pay-type' + (row ?? '')} value={f.type} onChange={e => set('type')(e.target.value)}>{types.map(t => <option key={t}>{t}</option>)}</select></label>
+        <label className="f">For<Select id={'pay-type' + (row ?? '')} value={f.type} onChange={set('type')} options={types} /></label>
       </div>
       <div className="row">
-        <label className="f">Method<select id={'pay-method' + (row ?? '')} value={f.method} onChange={e => set('method')(e.target.value)}><option value="">—</option>{methods.map(t => <option key={t}>{t}</option>)}</select></label>
+        <label className="f">Method<Select id={'pay-method' + (row ?? '')} value={f.method} onChange={set('method')} options={[{ value: '', label: '—' }, ...methods]} /></label>
         <label className="f">Note<input id={'pay-note' + (row ?? '')} value={f.note} onChange={e => set('note')(e.target.value)} placeholder="optional" /></label>
       </div>
       <button className="btn" disabled={busy || !f.expr}>{busy ? 'Saving…' : row ? 'Save changes' : 'Add payment'}</button>
