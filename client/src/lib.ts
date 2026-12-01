@@ -22,7 +22,7 @@ export type Settings = {
   members: { name: string; pays: string }[]; types: string[]; methods: string[]; categories: string[];
 };
 export type DashRow = { title: string; key: string; spent: number; paidIn: number; meals: number; rate: number; rentUtil: number; elec: number; net: number; khala: number; total: number };
-export type Boot = { me: Me; months: { title: string; key: string }[]; open: string; settings: Settings; dashboard: DashRow[]; lan: string[] };
+export type Boot = { me: Me; months: { title: string; key: string }[]; open: string; settings: Settings; dashboard: DashRow[]; lan: string[]; pending: number };
 export type UserRow = { id: number; username: string; display: string; member: string; role: Role; mustChange: number };
 
 // ---------------------------------------------------------------- api
@@ -110,3 +110,5 @@ export function useHash(def: string) {
 
 /** "yyyy-mm" for this month plus `add` months. */
 export const monthNow = (add = 0) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + add); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+
+export type Req = { id: number; at: string; userId: number; member: string; title: string; kind: string; date: string; was: number | null; value: number | null; note: string; status: 'pending' | 'accepted' | 'denied'; reply: string; decidedBy: string; decidedAt: string };

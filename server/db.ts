@@ -6,6 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export type Role = 'admin' | 'member';
+export type Req = { id: number; at: string; userId: number; member: string; title: string; kind: string; date: string; was: number | null; value: number | null; note: string; status: 'pending' | 'accepted' | 'denied'; reply: string; decidedBy: string; decidedAt: string };
 export type User = { id: number; username: string; display: string; member: string; role: Role; mustChange: number };
 
 export function openDb(file: string) {
@@ -18,6 +19,9 @@ export function openDb(file: string) {
       member TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'member', pass TEXT NOT NULL,
       mustChange INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, userId INTEGER NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now','localtime')), userId INTEGER NOT NULL, member TEXT NOT NULL,
+      title TEXT NOT NULL, kind TEXT NOT NULL, date TEXT NOT NULL DEFAULT '', was REAL, value REAL, note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending', reply TEXT NOT NULL DEFAULT '', decidedBy TEXT NOT NULL DEFAULT '', decidedAt TEXT NOT NULL DEFAULT '');
     CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime('now','localtime')), who TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
   `);
 
@@ -67,6 +71,20 @@ export function openDb(file: string) {
     },
     endSession: (token: string) => { db.prepare('DELETE FROM sessions WHERE token = ?').run(token); },
     log: (who: string, action: string, detail = '') => { db.prepare('INSERT INTO audit (who, action, detail) VALUES (?, ?, ?)').run(who, action, detail); },
+    addRequest(r: { userId: number; member: string; title: string; kind: string; date: string; was: number | null; value: number | null; note: string }) {
+      return Number(db.prepare('INSERT INTO requests (userId, member, title, kind, date, was, value, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(r.userId, r.member, r.title, r.kind, r.date, r.was, r.value, r.note).lastInsertRowid);
+    },
+    requests: (userId?: number) => (userId === undefined
+      ? db.prepare("SELECT * FROM requests ORDER BY status = 'pending' DESC, id DESC LIMIT 300").all()
+      : db.prepare("SELECT * FROM requests WHERE userId = ? ORDER BY id DESC LIMIT 100").all(userId)) as Req[],
+    request: (id: number) => db.prepare('SELECT * FROM requests WHERE id = ?').get(id) as Req | undefined,
+    decide(id: number, status: 'accepted' | 'denied', reply: string, by: string) {
+      db.prepare("UPDATE requests SET status = ?, reply = ?, decidedBy = ?, decidedAt = datetime('now','localtime') WHERE id = ?").run(status, reply, by, id);
+    },
+    pending: (userId?: number) => (userId === undefined
+      ? (db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status = 'pending'").get() as { n: number }).n
+      : (db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status = 'pending' AND userId = ?").get(userId) as { n: number }).n),
     audit: (limit = 200) => db.prepare('SELECT at, who, action, detail FROM audit ORDER BY id DESC LIMIT ?').all(limit),
   };
 }

@@ -1110,3 +1110,26 @@ main.page::before { color: light-dark(rgba(0, 0, 0, .12), rgba(255, 255, 255, .1
 .calc-body.mm, .calc-body.mm:has(.eq) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; }
 .mm-cols .eq + .eq { border-left: 1px dashed var(--line-2); }
 @media (max-width: 960px) { .mm-cols .eq + .eq { border-left: 0; border-top: 1px dashed var(--line-2); } }
+
+/* fix requests */
+.tab-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: inline-grid; place-items: center; font-size: 11.5px; font-weight: 700; background: var(--coral); color: #fff; }
+.tab[aria-current=page] .tab-badge { background: var(--bg); color: var(--ink); }
+.shell.mini .tab-badge { position: absolute; top: 4px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; margin: 0; }
+.menu .tab-badge { margin-left: auto; }
+.dot-badge { position: absolute; top: 6px; right: calc(50% - 16px); width: 8px; height: 8px; border-radius: 50%; background: var(--coral); }
+.rq-fix { display: flex; align-items: center; gap: 18px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 6px; background: light-dark(rgba(0, 0, 0, .02), rgba(255, 255, 255, .025)); }
+.rq-fix > div { display: grid; gap: 4px; }
+.rq-fix > div > b { font-family: var(--sign); font-weight: 400; font-size: 30px; line-height: 1; color: var(--muted); }
+.rq-arrow { font-size: 20px; color: var(--muted); }
+textarea { resize: vertical; min-height: 84px; line-height: 1.45; }
+.reqs { list-style: none; margin: 0; padding: 0; }
+.req { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; padding: 16px 4px; border-bottom: 1px solid var(--line); animation: arrive .45s var(--ease) both; }
+.req-mid { display: grid; gap: 6px; }
+.req-what { font-size: 14.5px; color: var(--ink-2); } .req-what b { color: var(--ink); }
+.req-note { font-size: 14px; color: var(--ink-2); padding-left: 12px; border-left: 2px solid var(--line-2); }
+.req-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.req-acts input { flex: 1; min-width: 160px; min-height: 34px; padding: 4px 10px; font-size: 14px; }
+.req-st { font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 4px; }
+.req-st.accepted { background: var(--ink); color: var(--bg); }
+.req-st.denied { background: var(--coral-t); color: var(--coral); }
+.req.denied .req-what, .req.accepted .req-what { color: var(--muted); }

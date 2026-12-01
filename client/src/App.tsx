@@ -9,6 +9,7 @@ import { MoneyView } from './views/Money.tsx';
 import { Settle } from './views/Settle.tsx';
 import { Items } from './views/Items.tsx';
 import { History } from './views/History.tsx';
+import { Requests } from './views/Requests.tsx';
 import { Admin } from './views/Admin.tsx';
 import { Account, Login, Setup } from './views/Auth.tsx';
 import { GoogleSetup, type GoogleStatus } from './views/Google.tsx';
@@ -32,6 +33,7 @@ const NAV = [
   { id: 'settle', label: 'Settle up', icon: Icon.settle, group: 'Month end' },
   { id: 'items', label: 'Bazar items', icon: Icon.items, group: 'Month end' },
   { id: 'history', label: 'History', icon: Icon.history, group: 'Month end' },
+  { id: 'requests', label: 'Fix requests', icon: Icon.edit, group: 'Month end' },
   { id: 'admin', label: 'Admin', icon: Icon.admin, admin: true, group: 'House' },
   { id: 'account', label: 'My account', icon: Icon.user, hidden: true },
 ];
@@ -143,6 +145,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
     case 'settle': page = <Settle />; break;
     case 'items': page = <Items />; break;
     case 'history': page = <History />; break;
+    case 'requests': page = <Requests />; break;
     case 'admin': page = <Admin />; break;
     case 'account': page = <Account onLogout={logout} forced={me.mustChange} onChanged={boot.reload} />; break;
     default: page = <Today />;
@@ -158,7 +161,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
           <div className="side-live" data-tip={live.ok ? `Live, ${live.ago}` : 'Reconnecting'}><Live ok={live.ok} ago={live.ago} /></div>
           <nav className="tabs" aria-label="Pages">
             {groups.map(g => <div key={g} className="tab-g"><span className="tab-gl">{g}</span>
-              {nav.filter(n => n.group === g).map(n => <a key={n.id} className="tab" href={'#' + n.id} data-tip={n.label} aria-label={n.label} aria-current={view === n.id ? 'page' : undefined}><n.icon /><span className="tab-l">{n.label}</span></a>)}
+              {nav.filter(n => n.group === g).map(n => <a key={n.id} className="tab" href={'#' + n.id} data-tip={n.label} aria-label={n.label} aria-current={view === n.id ? 'page' : undefined}><n.icon /><span className="tab-l">{n.label}</span>{n.id === 'requests' && b.pending > 0 && <span className="tab-badge">{b.pending}</span>}</a>)}
             </div>)}
           </nav>
           <div className="who">
@@ -193,11 +196,11 @@ function Signed({ onLogout }: { onLogout: () => void }) {
         <nav className="bottom" aria-label="Pages">
           {bIdx >= 0 && <span className="blob" style={{ transform: `translateX(${bIdx * 100}%)` }} />}
           {bottomIds.map(id => { const n = NAV.find(x => x.id === id)!; return <a key={id} href={'#' + id} aria-current={view === id ? 'page' : undefined}><n.icon />{n.label === 'Payments' ? 'Money' : n.label}</a>; })}
-          <button onClick={() => setMore(true)} aria-current={bIdx < 0 ? 'page' : undefined} style={bIdx < 0 ? { color: 'var(--mint)' } : undefined}><Icon.more />More</button>
+          <button onClick={() => setMore(true)} aria-current={bIdx < 0 ? 'page' : undefined} style={bIdx < 0 ? { color: 'var(--mint)' } : undefined}><Icon.more />More{b.pending > 0 && isAdmin && <span className="dot-badge" />}</button>
         </nav>
         <Sheet open={more} onClose={() => setMore(false)} label="More pages">
           <div className="menu">
-            {nav.filter(n => !bottomIds.includes(n.id)).map(n => <a key={n.id} href={'#' + n.id}><n.icon />{n.label}</a>)}
+            {nav.filter(n => !bottomIds.includes(n.id)).map(n => <a key={n.id} href={'#' + n.id}><n.icon />{n.label}{n.id === 'requests' && b.pending > 0 && <span className="tab-badge">{b.pending}</span>}</a>)}
             <a href="#account"><Icon.user />My account · {me.display}</a>
             <button onClick={logout}><Icon.out />Log out</button>
           </div>

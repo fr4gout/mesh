@@ -176,7 +176,7 @@ route('POST', '/api/password', 'user', async ({ body, user, res }) => {
 route('GET', '/api/sync', 'user', async () => ({ version: sync.version, at: sync.at, mode: sync.mode }));
 route('GET', '/api/boot', 'user', async ({ user }) => {
   const [months, settings, dashboard] = await Promise.all([sheet.months(), sheet.settings(), sheet.dashboard()]);
-  return { me: pub(user), months, open: months[0]?.title ?? '', settings, dashboard, lan: user!.role === 'admin' ? lanAddresses() : [] };
+  return { me: pub(user), months, open: months[0]?.title ?? '', settings, dashboard, lan: user!.role === 'admin' ? lanAddresses() : [], pending: db.pending(user!.role === 'admin' ? undefined : user!.id) };
 });
 route('GET', '/api/month', 'user', async ({ url }) => {
   const title = s(url.searchParams.get('title'));
@@ -302,6 +302,38 @@ route('PUT', '/api/settings/members', 'admin', async ({ body, user }) => {
   const list = (Array.isArray(body.members) ? body.members : []).slice(0, 8).map((m: any) => ({ name: s(m.name, 40), pays: s(m.pays, 40) }));
   await sheet.saveMembers(list);
   db.log(who(user), 'changed members', list.map((m: { name: string }) => m.name).filter(Boolean).join(', ')); return { ok: true };
+});
+
+// fix requests: members ask, admins accept or deny. Accepting a meal request writes it to the sheet.
+const KINDS = ['meals', 'bazar', 'payment', 'bill', 'other'];
+route('GET', '/api/requests', 'user', async ({ user }) => db.requests(user!.role === 'admin' ? undefined : user!.id));
+route('POST', '/api/requests', 'user', async ({ body, user }) => {
+  const kind = s(body.kind, 20); if (!KINDS.includes(kind)) fail(400, 'Pick what is wrong');
+  const title = s(body.title, 40) || fail(400, 'Pick a month');
+  const note = s(body.note, 500);
+  const member = user!.role === 'admin' && body.member ? s(body.member, 40) : user!.member;
+  if (!member) fail(400, 'Your login is not linked to a name in the sheet yet. Ask an admin to link it.');
+  let date = '', value: number | null = null, was: number | null = null;
+  if (kind === 'meals') {
+    date = isoDate(body.date);
+    value = Number(body.value); if (!Number.isInteger(value) || value < 0 || value > 20) fail(400, 'Meals should be a number from 0 to 20');
+    was = Number.isFinite(Number(body.was)) ? Number(body.was) : null;
+    if (was === value) fail(400, 'That is already what the sheet says');
+  } else if (!note) fail(400, 'Write what is wrong so an admin can fix it');
+  if (body.date && kind !== 'meals') date = isoDate(body.date);
+  const id = db.addRequest({ userId: user!.id, member, title, kind, date, was, value, note });
+  db.log(who(user), 'asked for a fix', `${kind} ${title}${date ? ' ' + date : ''}${value !== null ? ` → ${value}` : ''}`);
+  return { ok: true, id };
+});
+route('POST', '/api/requests/:id', 'admin', async ({ body, user, url }) => {
+  const id = Number(url.pathname.split('/').pop());
+  const r = db.request(id) ?? fail(404, 'No such request');
+  if (r!.status !== 'pending') fail(400, 'This request was already decided');
+  const accept = body.accept === true; const reply = s(body.reply, 300);
+  if (accept && r!.kind === 'meals' && r!.date && r!.value !== null) await sheet.setMeals(r!.title, r!.date, { [r!.member]: r!.value });
+  db.decide(id, accept ? 'accepted' : 'denied', reply, user!.display);
+  db.log(who(user), accept ? 'accepted a fix' : 'denied a fix', `${r!.member}: ${r!.kind} ${r!.title}${r!.date ? ' ' + r!.date : ''}`);
+  return { ok: true };
 });
 
 // users (admin)

@@ -199,7 +199,7 @@ function Calc({ month, pick, setPick, manager }: { month: Month; pick: string; s
                 <b>{r.total > 0.5 ? `${r.name} sends ${manager}` : r.total < -0.5 ? `${manager} gives ${r.name}` : 'All settled'}</b></div>
               <strong>{tk(Math.abs(r.total))}</strong>
             </div>
-            <p className={'calc-check small ' + (ok ? '' : 'bad')}>{ok ? '✓ Matches the total in the Google Sheet.' : `The sheet says ${tk(r.total)}, these steps give ${tk(mine)}. A formula in the sheet may have changed.`}</p>
+            <p className={'calc-check small ' + (ok ? '' : 'bad')}>{ok ? '✓ Matches the total in the Google Sheet.' : `The sheet says ${tk(r.total)}, these steps give ${tk(mine)}. A formula in the sheet may have changed.`} <a href="#requests">Something wrong? Ask for a fix</a></p>
           </div>);
       })()}
     </section>
