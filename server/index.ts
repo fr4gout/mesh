@@ -86,8 +86,15 @@ function amountExpr(v: unknown): string {
 }
 
 const fails = new Map<string, { n: number; until: number }>();
+// Addresses phones can use: home-network IPs only. VPN and virtual adapters (Radmin, ZeroTier,
+// Tailscale, Hamachi, WSL, VirtualBox...) are skipped because a phone on Wi-Fi can't reach them.
+const VIRTUAL = /vpn|radmin|zerotier|tailscale|hamachi|wireguard|vethernet|virtualbox|vmware|wsl|docker|loopback|bluetooth/i;
+const homeIp = (ip: string) => /^192\.168\./.test(ip) || /^10\./.test(ip) || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
 function lanAddresses() {
-  return Object.values(networkInterfaces()).flat().filter(a => a && a.family === 'IPv4' && !a.internal).map(a => `http://${a!.address}:${PORT}`);
+  const all = Object.entries(networkInterfaces()).flatMap(([name, list]) =>
+    (list ?? []).filter(a => a.family === 'IPv4' && !a.internal).map(a => ({ name, ip: a.address })));
+  const good = all.filter(a => !VIRTUAL.test(a.name) && homeIp(a.ip));
+  return (good.length ? good : all).map(a => `http://${a.ip}:${PORT}`);
 }
 const strip = <T extends { pos?: unknown }>(m: T) => { const { pos: _p, ...rest } = m; return rest; };
 
@@ -426,6 +433,7 @@ server.listen(PORT, '0.0.0.0', async () => {
   console.log('\n  Mesh (New House) is running. Keep this window open.');
   console.log(`  On this PC:     http://localhost:${PORT}`);
   for (const a of lanAddresses()) console.log(`  On phones (same Wi-Fi): ${a}`);
+  console.log('  (Phones need the firewall opened once: run allow-firewall.bat)');
   await connect();
   if (live) console.log(`\n  Connected to the sheet: ${google.months} month tabs, newest is ${google.newest}\n`);
   else console.log(`\n  Google not connected yet: ${google.error}\n  Finish it in the browser page that just opened.\n`);
