@@ -1045,3 +1045,9 @@ main.page::before { color: light-dark(rgba(0, 0, 0, .12), rgba(255, 255, 255, .1
 .shell.mini .brand-dot { display: block; }
 .shell.mini .side-live { display: none; }
 .shell:not(.mini) .brand-logo[data-tip]:hover::after { content: none; }
+/* bazar row: label, bars and total share one centre line; the row reaches the card's bottom edge */
+.wc tfoot th.nm, .wc tfoot td { height: 52px; padding: 0; vertical-align: middle; }
+.spend-box { display: flex; align-items: flex-end; justify-content: center; height: 26px; }
+.spend { max-height: none; height: 100%; }
+.wall { padding-bottom: 0; overflow: hidden; }
+.wall-s { padding-bottom: 0; }

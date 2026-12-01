@@ -131,7 +131,7 @@ function WallChart({ m, today, me }: { m: Month; today: string; me: string }) {
               <td className="tot">{total(n)}</td>
             </tr>))}</tbody>
           <tfoot><tr><th scope="row" className="nm"><span className="nm-in"><Icon.cart /><span>Bazar</span></span></th>
-            {m.days.map((d, i) => <td key={d.date} className={(d.date === today ? 'td ' : '') + (i && weekday(d.date) === 'Sat' ? 'wk' : '')} title={d.amount ? `${d.date}: ${tk(d.amount)}` : ''}>{d.amount > 0 && <i className="spend" style={{ height: `${Math.max(10, (d.amount / max) * 100)}%`, ['--c' as string]: i }} />}</td>)}
+            {m.days.map((d, i) => <td key={d.date} className={(d.date === today ? 'td ' : '') + (i && weekday(d.date) === 'Sat' ? 'wk' : '')} title={d.amount ? `${d.date}: ${tk(d.amount)}` : ''}><span className="spend-box">{d.amount > 0 && <i className="spend" style={{ height: `${Math.max(12, (d.amount / max) * 100)}%`, ['--c' as string]: i }} />}</span></td>)}
             <td className="tot">{tk(m.kpi.spent)}</td></tr></tfoot>
         </table>
       </div>
