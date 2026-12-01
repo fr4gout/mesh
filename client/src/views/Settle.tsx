@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
-import { api, calc, nf, tk, type Month } from '../lib.ts';
+import { api, calc, dayOf, nf, tk, weekday, type Month, type Payment } from '../lib.ts';
 import { Avatar, Icon, Skeleton, useToast } from '../ui.tsx';
 
 function CellInput({ value, onSave, label }: { value: number; onSave: (v: string) => Promise<void>; label: string }) {
@@ -54,7 +54,7 @@ export function Settle() {
       <ReadOnlyNote />
 
       <div className="mgr">
-        <section className="ledger">
+        <section className="ledger click" onClick={() => { setPick('__mgr'); document.querySelector('.calc')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
           <div className="ledger-h"><Avatar name={mgrName} /><div><h2>{mgrName} has now</h2><span className="muted small">Money in the manager's hands today</span></div></div>
           <dl>
             <div><dt>Bazar money left</dt><dd>{tk(cash)}</dd><small>{tk(month.kpi.paidIn)} paid in, {tk(month.kpi.spent)} spent</small></div>
@@ -134,7 +134,8 @@ export function Settle() {
 function Calc({ month, pick, setPick, manager }: { month: Month; pick: string; setPick: (n: string) => void; manager: string }) {
   const rows = month.settle;
   const r = rows.find(x => x.name.toLowerCase() === pick.toLowerCase());
-  const view = r ? r.name : '__house';
+  const view = r ? r.name : pick === '__mgr' ? '__mgr' : '__house';
+  const { pays } = useApp();
   const k = month.kpi;
   const split = (key: 'rentUtil' | 'khala' | 'elec' | 'net', label: string) => {
     const payers = rows.filter(x => x[key] > 0.005);
@@ -147,11 +148,12 @@ function Calc({ month, pick, setPick, manager }: { month: Month; pick: string; s
     <section className="calc">
       <div className="plain-h" style={{ marginTop: 34 }}><h2>How it's calculated</h2><span className="muted small">Pick the house or a person</span></div>
       <div className="calc-tabs" role="tablist">
+        <button role="tab" className="chip" aria-pressed={view === '__mgr'} onClick={() => setPick('__mgr')}><Avatar name={manager} size="sm" />{manager}'s money</button>
         <button role="tab" className="chip plain" aria-pressed={view === '__house'} onClick={() => setPick('__house')}>The house</button>
         {rows.map(x => <button key={x.name} role="tab" className="chip" aria-pressed={view === x.name} onClick={() => setPick(x.name)}><Avatar name={x.name} size="sm" />{x.name}</button>)}
       </div>
 
-      {view === '__house' ? (
+      {view === '__mgr' ? <MgrMoney month={month} pays={pays ?? []} manager={manager} /> : view === '__house' ? (
         <div className="calc-body" key="house">
           <div className="eq">
             <h3>Meal rate</h3>
@@ -201,5 +203,68 @@ function Calc({ month, pick, setPick, manager }: { month: Month; pick: string; s
           </div>);
       })()}
     </section>
+  );
+}
+
+/** Every taka the manager holds: who gave it, where it went, what is left, and what is still coming. */
+function MgrMoney({ month, pays, manager }: { month: Month; pays: Payment[]; manager: string }) {
+  const k = month.kpi;
+  const people = [...new Set(pays.map(p => p.member))];
+  const byPerson = people.map(n => {
+    const mine = pays.filter(p => p.member === n);
+    const types = [...new Set(mine.map(p => p.type))].map(t => ({ t, v: mine.filter(p => p.type === t).reduce((a, p) => a + p.amount, 0) }));
+    return { n, total: mine.reduce((a, p) => a + p.amount, 0), types };
+  }).sort((a, b) => b.total - a.total);
+  const moneyIn = pays.reduce((a, p) => a + p.amount, 0);
+  const trips = month.days.filter(d => d.amount).length;
+  const outs = month.budget.filter(b => (b.actual ?? 0) !== 0);
+  const paidOut = month.budget.reduce((a, b) => a + (b.actual ?? 0), 0);
+  const moneyOut = k.spent + paidOut;
+  const hasNow = moneyIn - moneyOut;
+  const coming = month.settle.filter(r => r.total > 0.5).sort((a, b) => b.total - a.total);
+  const back = month.settle.filter(r => r.total < -0.5);
+  const comingTot = coming.reduce((a, r) => a + r.total, 0) + back.reduce((a, r) => a + r.total, 0);
+  const billsLeft = month.budget.reduce((a, b) => a + b.budget - (b.actual ?? 0), 0);
+  const last = pays.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 4);
+  return (
+    <div className="calc-body mm" key="mgr">
+      <div className="mm-top">
+        <div><span className="muted small">Money in</span><b>{tk(moneyIn)}</b></div><i>−</i>
+        <div><span className="muted small">Money out</span><b>{tk(moneyOut)}</b></div><i>=</i>
+        <div className="mm-now"><span className="muted small">{manager} has now</span><strong className={hasNow < -0.5 ? 'neg' : ''}>{tk(hasNow)}</strong></div>
+      </div>
+      <div className="mm-cols">
+        <div className="eq">
+          <h3>Money in <span className="muted small">from {people.length} {people.length === 1 ? 'person' : 'people'}</span></h3>
+          {byPerson.length ? <ul className="eq-list">{byPerson.map(x => (
+            <li key={x.n}><span className="eq-k mm-p"><Avatar name={x.n} size="sm" />{x.n}</span><b>{tk(x.total)}</b>
+              <small className="muted">{x.types.map(t => `${t.t} ${tk(t.v)}`).join(', ')}</small></li>))}
+            <li className="mm-sum"><span className="eq-k">Total in</span><b>{tk(moneyIn)}</b></li></ul>
+            : <p className="muted small">No money given to {manager} yet this month.</p>}
+        </div>
+        <div className="eq">
+          <h3>Money out</h3>
+          <ul className="eq-list">
+            <li><span className="eq-k">Bazar</span><b>{tk(k.spent)}</b><small className="muted">{trips} {trips === 1 ? 'trip' : 'trips'}, the meal rate comes from this</small></li>
+            {outs.map(b => <li key={b.label}><span className="eq-k">{b.label}</span><b>{tk(b.actual ?? 0)}</b><small className="muted">of {tk(b.budget)} to pay</small></li>)}
+            {!outs.length && <li><span className="eq-k">Bills</span><b>{tk(0)}</b><small className="muted">Nothing paid out yet. Admins write it in Bills paid out below.</small></li>}
+            <li className="mm-sum"><span className="eq-k">Total out</span><b>{tk(moneyOut)}</b></li>
+          </ul>
+        </div>
+        <div className="eq">
+          <h3>Still coming in</h3>
+          {coming.length ? <ul className="eq-list">{coming.map(r => (
+            <li key={r.name}><span className="eq-k mm-p"><Avatar name={r.name} size="sm" />{r.name}{r.name.toLowerCase() === manager.toLowerCase() ? ' (own share)' : ''}</span><b>{tk(r.total)}</b></li>))}
+            {back.map(r => <li key={r.name}><span className="eq-k mm-p"><Avatar name={r.name} size="sm" />{r.name} gets back</span><b>−{tk(-r.total)}</b></li>)}
+            <li className="mm-sum"><span className="eq-k">Total coming</span><b>{tk(comingTot)}</b></li></ul>
+            : <p className="muted small">Everyone has paid. Nothing more is coming.</p>}
+        </div>
+      </div>
+      <div className="mm-end">
+        <p><span>Has now</span> <b>{tk(hasNow)}</b> <i>+</i> <span>still coming</span> <b>{tk(comingTot)}</b> <i>−</i> <span>bills still to pay</span> <b>{tk(billsLeft)}</b> <i>=</i> <strong>{tk(hasNow + comingTot - billsLeft)}</strong> <span>left with {manager} at the end</span></p>
+        {Math.abs(k.cashLeft - (moneyIn - k.spent - (pays.filter(p => p.type !== 'Bazar').reduce((a, p) => a + p.amount, 0)))) > 1.5 && <p className="muted small">The sheet's own "cash in hand" for bazar is {tk(k.cashLeft)}.</p>}
+        {last.length > 0 && <p className="muted small">Latest: {last.map(p => `${p.member} ${tk(p.amount)} on ${dayOf(p.date)} ${weekday(p.date)}`).join(', ')}.</p>}
+      </div>
+    </div>
   );
 }
