@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type PointerEvent as RPointerEvent, type ReactNode, type ChangeEvent } from 'react';
 import { api, fileToSquare, useResource } from '../lib.ts';
-import { Avatar, Count, Logo, Skeleton, setAvatars, useAvatar, useToast } from '../ui.tsx';
+import { Avatar, Count, Logo, Money, Skeleton, avatarUrl, setAvatars, useAvatar, useToast } from '../ui.tsx';
 import { useApp } from '../App.tsx';
 import { APP, HOUSE } from '../brand.ts';
 import { QrIcon, QrLogin } from './QrLogin.tsx';
 import { MeshField } from './MeshField.tsx';
+import { MyCard } from './LoginCards.tsx';
 
 function Shell({ children }: { children: ReactNode }) {
   return <div className="auth login-bg"><MeshField /><div className="card view login-card">{children}</div></div>;
@@ -139,14 +140,43 @@ export function Account({ onLogout, forced, onChanged }: { onLogout: () => void;
 }
 
 function PhoneCard() {
+  const { boot } = useApp();
   const [open, setOpen] = useState(false);
+  const [card, setCard] = useState(false);
   return (
     <section className="card acct-card acct-phone" style={{ '--i': 1.5 } as CSSProperties}>
       <div className="acct-card-h"><span className="acct-ic">{QrIcon}</span><div><h2>Log in on your phone</h2><p className="muted small">Scan a code, no typing</p></div></div>
       <div className="acct-phone-art" aria-hidden="true"><span className="p-phone"><i /></span><span className="p-beam" /><span className="p-qr">{QrIcon}</span></div>
-      <button className="btn acct-out" onClick={() => setOpen(true)}>{QrIcon}Show QR code</button>
+      <div className="acct-phone-btns">
+        <button className="btn" onClick={() => setOpen(true)}>{QrIcon}One-time code</button>
+        <button className="btn ghost" onClick={() => setCard(true)}>My login card</button>
+      </div>
       <QrLogin open={open} onClose={() => setOpen(false)} />
+      <MyCard open={card} onClose={() => setCard(false)} avatars={boot.avatars ?? {}} />
     </section>
+  );
+}
+
+function HeroStats({ name }: { name: string }) {
+  const { month, boot } = useApp();
+  if (!month || !name) return null;
+  const mine = month.settle.find(r => r.name.toLowerCase() === name.toLowerCase());
+  const meal = month.summary.find(r => r.name.toLowerCase() === name.toLowerCase());
+  if (!mine) return null;
+  const owe = mine.total > 0.5, back = mine.total < -0.5;
+  const mgr = boot.settings.manager || 'the manager';
+  return (
+    <div className="acct-hstats" aria-label={`${month.title} at a glance`}>
+      <span className="acct-hstats-t">{month.title}</span>
+      <div className="acct-hstats-g">
+        <div style={{ '--i': 0 } as CSSProperties}><span>Meals</span><b><Count value={mine.meals} d={mine.meals % 1 ? 1 : 0} /></b></div>
+        <div style={{ '--i': 1 } as CSSProperties}><span>Meal cost</span><b><Money value={meal?.mealCost ?? 0} /></b></div>
+        <div style={{ '--i': 2 } as CSSProperties}><span>Bazar paid</span><b><Money value={mine.bazar} /></b></div>
+        <div style={{ '--i': 3 } as CSSProperties} className={'acct-hstats-due' + (owe ? ' owe' : back ? ' back' : '')}>
+          <span>{owe ? `Send to ${mgr}` : back ? 'You get back' : 'Balance'}</span><b>{owe || back ? <Money value={Math.abs(mine.total)} /> : 'Settled'}</b>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -178,8 +208,12 @@ function ProfileHero({ name, forced, onChanged }: { name: string; forced: boolea
   const onDrop = (e: DragEvent) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files?.[0]); };
 
   return (
-    <section className={'acct-hero' + (drag ? ' drag' : '')} onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
-      <div className="acct-hero-bg" aria-hidden="true"><i /><i /><i /></div>
+    <section className={'acct-hero' + (drag ? ' drag' : '')} onDragOver={e => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}
+      onPointerMove={e => { const r = e.currentTarget.getBoundingClientRect(); e.currentTarget.style.setProperty('--hx', `${e.clientX - r.left}px`); e.currentTarget.style.setProperty('--hy', `${e.clientY - r.top}px`); }}>
+      <div className="acct-hero-bg" aria-hidden="true">
+        {(preview || v) ? <span className="acct-hero-ph" key={preview || v} style={{ backgroundImage: `url("${preview || avatarUrl(name, v)}")` }} /> : <span className="acct-hero-ph none" />}
+        <span className="acct-hero-dots" /><span className="acct-hero-spot" />
+      </div>
       <button type="button" className={'acct-photo' + (busy === 'up' ? ' busy' : '')} onClick={() => input.current?.click()} aria-label={v ? 'Change profile photo' : 'Add a profile photo'}>
         <span className="acct-ring" aria-hidden="true" />
         <span className="acct-photo-in" key={pop}>
@@ -200,6 +234,7 @@ function ProfileHero({ name, forced, onChanged }: { name: string; forced: boolea
               <span className="muted small acct-drop">or drop a photo here</span>
             </div>}
       </div>
+      <HeroStats name={name} />
     </section>
   );
 }

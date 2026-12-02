@@ -435,10 +435,7 @@ route('POST', '/api/qr', 'user', async ({ body, user, req }) => {
   for (const [k, q] of qrCodes) if (q.exp < Date.now() - 600_000) qrCodes.delete(k);
   const t = randomBytes(18).toString('base64url');
   qrCodes.set(t, { userId: target.id, by: user!.display, exp: Date.now() + QR_LIFE, used: false });
-  const host = String(req.headers.host ?? '');
-  const local = !host || /^(localhost|127\.|\[::1\])/.test(host);
-  const base = local ? (lanAddresses()[0] ?? `http://${host}`) : `http://${host}`;
-  return { token: t, url: `${base}/#qr=${t}`, seconds: QR_LIFE / 1000, who: target.display };
+  return { token: t, url: `${baseUrl(req)}/#qr=${t}`, seconds: QR_LIFE / 1000, who: target.display };
 });
 route('GET', '/api/qr/:t', 'user', async ({ url }) => {
   const q = qrCodes.get(url.pathname.split('/').pop() ?? '');
@@ -452,6 +449,46 @@ route('POST', '/api/qr-claim', 'none', async ({ body, res }) => {
   const token = db.newSession(u!.id);
   res.setHeader('set-cookie', `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 86400}`);
   db.log(u!.display, 'logged in on a phone with a QR code', q!.by !== u!.display ? `code from ${q!.by}` : '');
+  return { me: pub(u!) };
+});
+// Login cards: a permanent QR per login. Scanning it logs that person in on the phone.
+// Admins see and print everyone's; each person can see their own. Reset makes a new code and kills the old card.
+type Card = { token: string; at: string };
+const cardsAll = () => db.kvGet<Record<string, Card>>('cards', {});
+function baseUrl(req: IncomingMessage) {
+  const host = String(req.headers.host ?? '');
+  const local = !host || /^(localhost|127\.|\[::1\])/.test(host);
+  return local ? (lanAddresses()[0] ?? `http://${host}`) : `http://${host}`;
+}
+function cardFor(userId: number, reset = false): Card {
+  const all = cardsAll();
+  if (!all[userId] || reset) { all[userId] = { token: randomBytes(24).toString('base64url'), at: new Date().toLocaleString('sv-SE').slice(0, 16) }; db.kvSet('cards', all); }
+  return all[userId];
+}
+const cardOut = (u: User, req: IncomingMessage, reset = false) => {
+  const c = cardFor(u.id, reset);
+  return { id: u.id, display: u.display, username: u.username, member: u.member, role: u.role, url: `${baseUrl(req)}/#card=${c.token}`, made: c.at };
+};
+route('GET', '/api/cards', 'admin', async ({ req }) => db.users().map(u => cardOut(u, req)));
+route('GET', '/api/cards/me', 'user', async ({ req, user }) => cardOut(user!, req));
+route('POST', '/api/cards/:id/reset', 'user', async ({ req, user, url }) => {
+  const id = url.pathname.split('/')[3] === 'me' ? user!.id : Number(url.pathname.split('/')[3]);
+  if (id !== user!.id && user!.role !== 'admin') fail(403, 'Only admins can reset someone else\'s card');
+  const u = db.user(id) ?? fail(404, 'No such login');
+  db.log(who(user), 'reset a login card', u!.display);
+  return cardOut(u!, req, true);
+});
+route('POST', '/api/card-claim', 'none', async ({ body, req, res }) => {
+  const ip = req.socket.remoteAddress ?? '';
+  const f = fails.get(ip);
+  if (f && f.n >= 8 && f.until > Date.now()) fail(429, 'Too many tries. Wait 10 minutes.');
+  const t = s(body.t, 64);
+  const hit = Object.entries(cardsAll()).find(([, c]) => t && c.token === t);
+  const u = hit ? db.user(Number(hit[0])) : undefined;
+  if (!u) { fails.set(ip, { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + 600_000 }); fail(410, 'This login card no longer works. Ask an admin for a new one.'); }
+  const token = db.newSession(u!.id);
+  res.setHeader('set-cookie', `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 86400}`);
+  db.log(u!.display, 'logged in with their login card');
   return { me: pub(u!) };
 });
 route('POST', '/api/claims', 'user', async ({ body, user }) => {
@@ -628,7 +665,7 @@ const server = createServer(async (req, res) => {
     const out = await r!.fn({ req, res, url, user, body });
     if (res.headersSent) return; // event stream
     send(res, 200, out ?? { ok: true });
-    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar|qr)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
+    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar|qr|card)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 502;
     if (!(e instanceof HttpError)) console.error(new Date().toISOString(), e);

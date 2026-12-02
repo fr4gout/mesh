@@ -4,17 +4,19 @@ import { api, monthNow, tk, useResource, type UserRow } from '../lib.ts';
 import { Avatar, Card, ConfirmButton, Icon, Select, Skeleton, useToast } from '../ui.tsx';
 import { GoogleSetup, type GoogleStatus } from './Google.tsx';
 import { QrIcon, QrLogin } from './QrLogin.tsx';
+import { LoginCards } from './LoginCards.tsx';
 
 export function Admin() {
-  const [tab, setTab] = useState<'people' | 'house' | 'pc' | 'google' | 'log'>('people');
+  const [tab, setTab] = useState<'people' | 'cards' | 'house' | 'pc' | 'google' | 'log'>('people');
+  const { boot } = useApp();
   return (
     <>
       <div className="head"><div><h1>Admin</h1><p className="sub">Logins, house settings and backups</p></div></div>
       <div className="chips" style={{ marginBottom: 16 }} role="tablist">
-        {([['people', 'People & logins'], ['house', 'House settings'], ['pc', 'Phones & backups'], ['google', 'Google'], ['log', 'Activity']] as const).map(([k, l]) =>
+        {([['people', 'People & logins'], ['cards', 'Login cards'], ['house', 'House settings'], ['pc', 'Phones & backups'], ['google', 'Google'], ['log', 'Activity']] as const).map(([k, l]) =>
           <button key={k} role="tab" className="chip" aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}
       </div>
-      <div key={tab} className="view">{tab === 'people' ? <People /> : tab === 'house' ? <House /> : tab === 'pc' ? <ThisPc /> : tab === 'google' ? <GoogleTab /> : <Log />}</div>
+      <div key={tab} className="view">{tab === 'people' ? <People /> : tab === 'cards' ? <LoginCards avatars={boot.avatars ?? {}} /> : tab === 'house' ? <House /> : tab === 'pc' ? <ThisPc /> : tab === 'google' ? <GoogleTab /> : <Log />}</div>
     </>
   );
 }
