@@ -8,6 +8,7 @@
   On the VM itself (Remote Desktop, as administrator):
                 .\Deploy.bat here -Domain mesh.synclabscript.dev
                 (put data\, config.json and google-key.json from the PC in this folder first, or add -Restore backup.tgz)
+  Cloudflare Tunnel already on the VM: add -Tunnel (no Caddy, no ports 80/443; remembered). -Caddy switches back.
 
   The first deploy copies your logins, photos, history, Google key and sheet link from this PC.
   Later deploys only update the code. Add -PushData to copy this PC's data over the server's again
@@ -22,7 +23,9 @@ param(
   [string]$Key,
   [string]$Domain,
   [switch]$PushData,
-  [string]$Restore
+  [string]$Restore,
+  [switch]$Tunnel,
+  [switch]$Caddy
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -129,6 +132,8 @@ try {
     $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'setup-windows.ps1'), '-Bundle', "$Tmp\mesh-bundle.tgz")
     if ($Domain) { $args2 += @('-Domain', $Domain) }
     if ($PushData) { $args2 += '-PushData' }
+    if ($Tunnel) { $args2 += '-Tunnel' }
+    if ($Caddy) { $args2 += '-Caddy' }
     Run-Native { & powershell.exe @args2 }
   } else {
   Say "Uploading ($mb MB)..."
@@ -140,6 +145,8 @@ try {
     $flags = '-Bundle mesh-bundle.tgz'
     if ($Domain) { $flags += " -Domain $Domain" }
     if ($PushData) { $flags += ' -PushData' }
+    if ($Tunnel) { $flags += ' -Tunnel' }
+    if ($Caddy) { $flags += ' -Caddy' }
     # sent encoded so no quotes have to survive ssh and cmd.exe
     $remote = "Set-Location `$HOME; & .\setup-windows.ps1 $flags; `$c = `$LASTEXITCODE; Remove-Item mesh-bundle.tgz, setup-windows.ps1 -ErrorAction SilentlyContinue; exit `$c"
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remote))

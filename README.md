@@ -154,6 +154,8 @@ Deploy -Domain mesh.synclabscript.dev
 3. Open PowerShell **as administrator** in that folder and run `.\Deploy.bat here -Domain mesh.synclabscript.dev`
 4. Later updates on the VM: `git pull` (or a fresh ZIP), then `.\Deploy.bat here`. Your data stays in `C:\Mesh\var`.
 
+**Already using a Cloudflare Tunnel on the VM?** (cloudflared running, your site's DNS records show type "Tunnel".) Then skip Caddy and ports 80/443: in Cloudflare Zero Trust → Networks → Tunnels → your tunnel → Published application routes, add `mesh` . `yourdomain` → HTTP `localhost:<port Deploy printed>`, and deploy with `-Tunnel` once (it is remembered; `-Caddy` switches back).
+
 **Update after changes:** just run `Deploy`. It remembers the server and only updates the code; data on the server is kept.
 
 **Copy this PC's data over the server's again:** `Deploy -PushData` (the server's old data is kept in a dated folder on the VM).

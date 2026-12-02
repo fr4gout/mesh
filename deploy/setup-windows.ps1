@@ -10,7 +10,9 @@
 param(
   [string]$Bundle = "$HOME\mesh-bundle.tgz",
   [string]$Domain = '',
-  [switch]$PushData
+  [switch]$PushData,
+  [switch]$Tunnel,      # HTTPS comes from a Cloudflare Tunnel on this VM: no Caddy, no ports 80/443
+  [switch]$Caddy        # switch back from tunnel mode to Caddy
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -39,6 +41,10 @@ New-Item -ItemType Directory -Force -Path $Base, $Var, "$Var\data", "$Var\backup
 Run-Native { & icacls.exe $Var /setowner '*S-1-5-32-544' /T /C /Q 2>&1 | Out-Null }
 Run-Native { & icacls.exe $Var /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /C /Q 2>&1 | Out-Null }
 Run-Native { & icacls.exe "$Var\*" /reset /T /C /Q 2>&1 | Out-Null }
+# HTTPS mode is remembered between deploys
+if ($Caddy) { Remove-Item "$Var\tunnel" -ErrorAction SilentlyContinue }
+if ($Tunnel) { Set-Content "$Var\tunnel" 'cloudflare' }
+$UseTunnel = Test-Path "$Var\tunnel"
 
 # ---------------------------------------------------------------- Node.js (private copy for Mesh)
 # Mesh gets its own Node in C:\Mesh\runtime so a system-wide Node (used by other apps on this VM) is never touched.
@@ -79,7 +85,7 @@ if (-not $Port -or ($busy -contains $Port)) {
 Write-Host "  Mesh will listen on 127.0.0.1:$Port (inside the VM only)."
 
 # ---------------------------------------------------------------- Caddy (HTTPS)
-if (-not (Test-Path "$Bin\caddy.exe")) {
+if (-not $UseTunnel -and -not (Test-Path "$Bin\caddy.exe")) {
   Say 'Downloading Caddy (HTTPS)...'
   Invoke-WebRequest 'https://caddyserver.com/api/download?os=windows&arch=amd64' -OutFile "$Bin\caddy.exe" -UseBasicParsing
 }
@@ -190,6 +196,12 @@ Register-ScheduledTask -TaskName 'Mesh' -Action $action -Trigger $trigger -Setti
 Start-ScheduledTask -TaskName 'Mesh'
 
 # ---------------------------------------------------------------- Caddy as a Windows service
+if ($UseTunnel) {
+  # Cloudflare Tunnel mode: cloudflared on this VM forwards https://<domain> to 127.0.0.1:<port>
+  if (Get-Service MeshCaddy -ErrorAction SilentlyContinue) { Stop-Service MeshCaddy -ErrorAction SilentlyContinue; Set-Service MeshCaddy -StartupType Disabled }
+  if (Get-ScheduledTask -TaskName 'MeshCaddy' -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName 'MeshCaddy' -ErrorAction SilentlyContinue; Disable-ScheduledTask -TaskName 'MeshCaddy' | Out-Null }
+  Write-Host "  HTTPS: Cloudflare Tunnel. Route $Domain -> http://localhost:$Port in the tunnel's published application routes."
+} else {
 $caddyfile = @"
 {
 	log {
@@ -245,6 +257,7 @@ foreach ($port in 80, 443) {
   }
 }
 
+}
 # ---------------------------------------------------------------- check
 Say 'Starting...'
 # Invoke-WebRequest -UseBasicParsing works on every Windows Server (Invoke-RestMethod can fail there)
@@ -262,7 +275,7 @@ if (-not $ok) {
 if (Test-Path "$App.old") { Remove-Item -Recurse -Force "$App.old" -ErrorAction SilentlyContinue }
 
 Write-Host "`n  Mesh is online:  $Url" -ForegroundColor Green
-Write-Host '  (HTTPS is set up by Caddy on the first visit; give it ~30 seconds.)'
+if (-not $UseTunnel) { Write-Host '  (HTTPS is set up by Caddy on the first visit; give it ~30 seconds.)' }
 if ($status.setup) { Warn "No logins yet. Open $Url NOW and create the admin account: the first person to open it becomes admin." }
 elseif (-not $status.google.connected) { Warn 'Google is not connected on the server yet: log in as admin and finish Admin -> Google.' }
 Write-Host "`n  Logs:     $Logs\mesh.log`n  Restart:  Stop-ScheduledTask Mesh; Start-ScheduledTask Mesh`n"
