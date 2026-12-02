@@ -273,9 +273,16 @@ if (-not $ok) {
   Fail "Mesh did not answer on port $Port ($lastErr). The log is above."
 }
 if (Test-Path "$App.old") { Remove-Item -Recurse -Force "$App.old" -ErrorAction SilentlyContinue }
+# Mesh answers before it has finished connecting to the sheet: give Google a few seconds
+for ($i = 0; $i -lt 20 -and -not $status.setup -and -not $status.google.connected; $i++) {
+  Start-Sleep -Seconds 1
+  try { $status = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$Port/api/status").Content | ConvertFrom-Json } catch {}
+}
 
 Write-Host "`n  Mesh is online:  $Url" -ForegroundColor Green
 if (-not $UseTunnel) { Write-Host '  (HTTPS is set up by Caddy on the first visit; give it ~30 seconds.)' }
 if ($status.setup) { Warn "No logins yet. Open $Url NOW and create the admin account: the first person to open it becomes admin." }
 elseif (-not $status.google.connected) { Warn 'Google is not connected on the server yet: log in as admin and finish Admin -> Google.' }
+if ($status.google.connected) { Write-Host "  Google Sheet connected: $($status.google.months) months, newest $($status.google.newest)." }
+if (-not $UseTunnel) { Write-Host '  If the page does not open: in Azure, VM -> Network settings -> allow inbound ports 80 and 443.' -ForegroundColor DarkGray }
 Write-Host "`n  Logs:     $Logs\mesh.log`n  Restart:  Stop-ScheduledTask Mesh; Start-ScheduledTask Mesh`n"

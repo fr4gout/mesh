@@ -163,7 +163,7 @@ try {
   }
   if ($LASTEXITCODE -ne 0) { Fail "Server setup failed (see above)." }
 
-  Write-Host "  In Azure: VM -> Network settings -> allow inbound ports 80 and 443 (HTTP, HTTPS) if the page doesn't open." -ForegroundColor DarkGray
+  if (-not $IsWin) { Write-Host "  In Azure: VM -> Network settings -> allow inbound ports 80 and 443 (HTTP, HTTPS) if the page doesn't open." -ForegroundColor DarkGray }
   Write-Host "  Next time just run .\Deploy.bat to update.`n" -ForegroundColor DarkGray
 } finally {
   Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
