@@ -116,6 +116,48 @@ Then run **Update Mesh** on the PC that runs Mesh.
 2. Close Mesh there, and copy `google-key.json`, `config.json` and the `data` folder from the old PC's `mesh` folder into the new one.
 3. Start Mesh again, then run `allow-firewall.bat` once. Phones need the new PC's address.
 
+## 7. Hosting online (your Azure VM)
+
+Puts Mesh on the internet with HTTPS so it works on mobile data, not just home Wi-Fi. One command from this PC does everything: installs Node and Caddy on the VM, copies the app, builds it, sets up HTTPS, runs it as a service that restarts by itself, and copies your logins, photos, history, Google key and sheet link.
+
+Works on a **Windows Server** VM (2019 or newer) or an **Ubuntu** VM; `Deploy` detects which.
+
+**Before the first deploy (once, in the Azure portal):**
+1. Note the VM's **public IP** and admin **user name** (Overview page).
+2. **Networking → Add inbound port rule**: allow **22** (SSH), **80** and **443** (HTTP and HTTPS).
+3. **Windows VM only: turn on SSH.** In the portal open the VM → **Operations → Run command → RunPowerShellScript**, paste this and press Run (takes a minute or two):
+   ```
+   Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+   Set-Service sshd -StartupType Automatic; Start-Service sshd
+   if (-not (Get-NetFirewallRule -Name sshd -ErrorAction SilentlyContinue)) { New-NetFirewallRule -Name sshd -DisplayName 'OpenSSH Server' -Protocol TCP -LocalPort 22 -Action Allow -Direction Inbound }
+   ```
+   You log in with the VM's admin user name and password.
+4. Ubuntu with a key file: note where the `.pem` is.
+
+**Deploy (in the mesh folder, Command Prompt or PowerShell):**
+```
+Deploy azureuser@20.10.30.40
+```
+It asks for the VM password if you don't use a key.
+With a key file: `Deploy azureuser@20.10.30.40 -Key C:\Users\nabil\.ssh\mesh-vm.pem`
+
+It prints the address when done, like `https://20-10-30-40.sslip.io` (a free name that points at your VM's IP, with a real HTTPS certificate). Open it on any phone.
+
+**Own domain instead** (e.g. `mesh.synclabscript.dev`): add a DNS **A record** for `mesh` pointing at the VM's IP, then
+```
+Deploy -Domain mesh.synclabscript.dev
+```
+
+**Update after changes:** just run `Deploy`. It remembers the server and only updates the code; data on the server is kept.
+
+**Copy this PC's data over the server's again:** `Deploy -PushData` (the server's old data is kept in a dated folder on the VM).
+
+After moving online: print the **login cards** again (Admin → Login cards), since they now point at the online address. Stop the copy on your PC so both don't run at once; the server is now the one in charge.
+
+On a **Windows** VM: everything is in `C:\Mesh` (data in `C:\Mesh\var`, log in `C:\Mesh\logs\mesh.log`). Mesh runs as the startup task "Mesh" and HTTPS as the service "Mesh HTTPS (Caddy)"; both start with the VM and restart themselves. Restart Mesh: `Stop-ScheduledTask Mesh; Start-ScheduledTask Mesh`.
+
+On an **Ubuntu** VM: logs `sudo journalctl -u mesh -f`, restart `sudo systemctl restart mesh`. Data lives in `/var/lib/mesh`, the code in `/opt/mesh/app`.
+
 ## Everyday features
 
 - **Meals today and tomorrow:** the home screen has + and − for your own meals today and tomorrow, an "I'm out tomorrow" button, and how many meals khala cooks today and tomorrow.

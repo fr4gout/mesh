@@ -1,0 +1,236 @@
+<#
+  Mesh - server setup for a Windows Server VM (Azure). deploy.ps1 copies the app here and runs this.
+  Safe to run again: updates the app, keeps config, Google key, data (logins, photos) and backups.
+
+  Layout:  C:\Mesh\app      the code (replaced on every deploy)
+           C:\Mesh\var      config.json, google-key.json, data\, backups\  (kept)
+           C:\Mesh\bin      caddy.exe (HTTPS)
+           C:\Mesh\logs     mesh.log, caddy.log
+#>
+param(
+  [string]$Bundle = "$HOME\mesh-bundle.tgz",
+  [string]$Domain = '',
+  [switch]$PushData
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$Base = 'C:\Mesh'; $App = "$Base\app"; $Var = "$Base\var"; $Bin = "$Base\bin"; $Logs = "$Base\logs"
+$Conf = "$Var\config.json"
+function Say($t)  { Write-Host "`n  > $t" -ForegroundColor Green }
+function Warn($t) { Write-Host "`n  ! $t" -ForegroundColor Yellow }
+function Fail($t) { Write-Host "`n  x $t`n" -ForegroundColor Red; exit 1 }
+
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) { Fail 'Log in with an administrator account (the VM admin user from the Azure portal).' }
+if (-not (Test-Path $Bundle)) { Fail "No app bundle at $Bundle" }
+$Bundle = (Resolve-Path $Bundle).Path
+if (-not (Get-Command tar.exe -ErrorAction SilentlyContinue)) { Fail 'tar.exe is missing. Use Windows Server 2019 or newer.' }
+New-Item -ItemType Directory -Force -Path $Base, $Var, "$Var\data", "$Var\backups", $Bin, $Logs | Out-Null
+
+function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+function Node-Ok {
+  $n = Get-Command node.exe -ErrorAction SilentlyContinue
+  if (-not $n) { return $false }
+  $v = (& node.exe -v).TrimStart('v').Split('.')
+  return ([int]$v[0] -gt 22) -or ([int]$v[0] -eq 22 -and [int]$v[1] -ge 13)
+}
+
+# ---------------------------------------------------------------- Node.js
+Refresh-Path
+if (-not (Node-Ok)) {
+  Say 'Installing Node.js 22 (first time only)...'
+  $list = Invoke-RestMethod 'https://nodejs.org/dist/index.json'
+  $ver = ($list | Where-Object { $_.version -like 'v22.*' -and $_.lts } | Select-Object -First 1).version
+  if (-not $ver) { Fail 'Could not find Node.js 22 to download.' }
+  $msi = "$env:TEMP\node-$ver-x64.msi"
+  Invoke-WebRequest "https://nodejs.org/dist/$ver/node-$ver-x64.msi" -OutFile $msi -UseBasicParsing
+  $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
+  if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Fail "Node.js install failed (code $($p.ExitCode))." }
+  Remove-Item $msi -ErrorAction SilentlyContinue
+  Refresh-Path
+  if (-not (Node-Ok)) { Fail 'Node.js install failed.' }
+}
+$NodeExe = (Get-Command node.exe).Source
+$NpmCmd = Join-Path (Split-Path $NodeExe) 'npm.cmd'
+
+# ---------------------------------------------------------------- Caddy (HTTPS)
+if (-not (Test-Path "$Bin\caddy.exe")) {
+  Say 'Downloading Caddy (HTTPS)...'
+  Invoke-WebRequest 'https://caddyserver.com/api/download?os=windows&arch=amd64' -OutFile "$Bin\caddy.exe" -UseBasicParsing
+}
+
+# ---------------------------------------------------------------- domain
+if (-not $Domain -and (Test-Path "$Var\domain")) { $Domain = (Get-Content "$Var\domain" -Raw).Trim() }
+if (-not $Domain) {
+  $ip = ''
+  try { $ip = (Invoke-RestMethod -Headers @{ Metadata = 'true' } -TimeoutSec 5 'http://169.254.169.254/metadata/instance/network/interface/0/ipv4/ipAddress/0/publicIpAddress?api-version=2021-02-01&format=text').Trim() } catch {}
+  if (-not $ip) { try { $ip = (Invoke-RestMethod -TimeoutSec 8 'https://api.ipify.org').Trim() } catch {} }
+  if (-not $ip) { Fail 'Could not find the public IP. Run deploy again with -Domain your.domain' }
+  $Domain = ($ip -replace '\.', '-') + '.sslip.io'
+}
+Set-Content "$Var\domain" $Domain
+$Url = "https://$Domain"
+
+# ---------------------------------------------------------------- unpack + build
+Say 'Unpacking the app...'
+$Stage = Join-Path $env:TEMP "mesh-stage-$(Get-Random)"
+New-Item -ItemType Directory -Path $Stage | Out-Null
+& tar.exe -xzf $Bundle -C $Stage
+if ($LASTEXITCODE -ne 0) { Fail 'Could not unpack the bundle.' }
+if (Test-Path "$App.new") { Remove-Item -Recurse -Force "$App.new" }
+Move-Item "$Stage\app" "$App.new"
+if ((Test-Path "$App\node_modules") -and -not (Test-Path "$App.new\node_modules")) {
+  & robocopy.exe "$App\node_modules" "$App.new\node_modules" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+}
+Say 'Installing packages and building (1-3 minutes)...'
+Push-Location "$App.new"
+try {
+  $verb = 'install'; if (Test-Path 'package-lock.json') { $verb = 'ci' }
+  & $NpmCmd $verb --no-audit --no-fund --loglevel=error
+  if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+  & $NpmCmd run build --silent
+  if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+} catch { Pop-Location; Fail "Build failed ($_). The running app was not changed." }
+Pop-Location
+
+# ---------------------------------------------------------------- stop the old app
+Say 'Stopping the old version...'
+Stop-ScheduledTask -TaskName 'Mesh' -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server/index.ts*' -or $_.CommandLine -like '*server\index.ts*' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Seconds 2
+
+# ---------------------------------------------------------------- config, key, data
+$Up = "$Stage\upload"
+$fromPc = "$Conf.from-pc"
+if ((-not (Test-Path $Conf)) -or $PushData) { if (Test-Path "$Up\config.json") { Copy-Item "$Up\config.json" $fromPc -Force } }
+if (-not (Test-Path $Conf)) { Set-Content $Conf '{}' }
+$merge = @'
+const fs = require("fs"), [conf, url, v] = process.argv.slice(2);
+const cur = JSON.parse(fs.readFileSync(conf, "utf8").replace(/^\uFEFF/, "") || "{}");
+let pc = {}; try { pc = JSON.parse(fs.readFileSync(conf + ".from-pc", "utf8").replace(/^\uFEFF/, "")); } catch {}
+const out = { backupDays: 30, ...cur, ...(pc.sheetId ? { sheetId: pc.sheetId } : {}), ...(pc.backupDays ? { backupDays: pc.backupDays } : {}),
+  port: 8080, host: "127.0.0.1", trustProxy: true, publicUrl: url,
+  dataDir: v + "\\data", keyFile: v + "\\google-key.json", backupDir: v + "\\backups" };
+if (!out.sheetId) out.sheetId = "";
+fs.writeFileSync(conf, JSON.stringify(out, null, 2));
+'@
+$mergeJs = "$env:TEMP\mesh-merge.js"; Set-Content $mergeJs $merge -Encoding ASCII
+& $NodeExe $mergeJs $Conf $Url $Var
+if ($LASTEXITCODE -ne 0) { Fail 'Could not write the config.' }
+Remove-Item $mergeJs, $fromPc -ErrorAction SilentlyContinue
+
+if ((Test-Path "$Up\google-key.json") -and ((-not (Test-Path "$Var\google-key.json")) -or $PushData)) {
+  Copy-Item "$Up\google-key.json" "$Var\google-key.json" -Force; Say 'Google key copied from the PC.'
+}
+if ((Test-Path "$Up\data") -and ((-not (Test-Path "$Var\data\ledger.db")) -or $PushData)) {
+  if (Test-Path "$Var\data\ledger.db") {
+    $keep = "$Var\data.before-$(Get-Date -Format yyyyMMdd-HHmmss)"
+    Move-Item "$Var\data" $keep; New-Item -ItemType Directory "$Var\data" | Out-Null
+    Warn "Old server data kept in $keep"
+  }
+  Copy-Item "$Up\data\*" "$Var\data" -Recurse -Force
+  Remove-Item "$Var\data\ledger.db-wal", "$Var\data\ledger.db-shm" -ErrorAction SilentlyContinue
+  Say 'Logins, photos and history copied from the PC.'
+}
+# only SYSTEM and Administrators may read the secrets
+& icacls.exe $Var /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' /T /Q | Out-Null
+
+# ---------------------------------------------------------------- swap in the new code
+if (Test-Path "$App.old") { Remove-Item -Recurse -Force "$App.old" }
+if (Test-Path $App) { Move-Item $App "$App.old" }
+Move-Item "$App.new" $App
+Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
+
+# ---------------------------------------------------------------- app as a startup task (restarts itself)
+$run = @"
+`$env:NHL_CONFIG = '$Conf'
+`$env:NODE_ENV = 'production'
+Set-Location '$App'
+while (`$true) {
+  `$log = '$Logs\mesh.log'
+  if ((Test-Path `$log) -and (Get-Item `$log).Length -gt 10MB) { Move-Item `$log '$Logs\mesh.old.log' -Force }
+  & '$NodeExe' --experimental-strip-types --disable-warning=ExperimentalWarning server/index.ts 2>&1 | ForEach-Object { "`$_" } | Out-File -FilePath `$log -Append -Encoding utf8
+  Start-Sleep -Seconds 3
+}
+"@
+Set-Content "$Base\run.ps1" $run -Encoding ASCII
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Base\run.ps1`""
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+Register-ScheduledTask -TaskName 'Mesh' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+Start-ScheduledTask -TaskName 'Mesh'
+
+# ---------------------------------------------------------------- Caddy as a Windows service
+$caddyfile = @"
+{
+	log {
+		output file $($Logs -replace '\\','/')/caddy.log
+	}
+}
+$Domain {
+	encode zstd gzip
+	request_body {
+		max_size 20MB
+	}
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+}
+"@
+Set-Content "$Base\Caddyfile" $caddyfile -Encoding ASCII
+$iis = Get-Service W3SVC -ErrorAction SilentlyContinue
+if ($iis -and $iis.Status -eq 'Running') { Warn 'IIS is running and uses port 80/443. Stop it (Stop-Service W3SVC) if HTTPS does not come up.' }
+# Caddy runs as a Windows service; if that fails on this machine, a startup task runs it instead.
+$caddyCmd = "$Bin\caddy.exe run --config $Base\Caddyfile"
+$useTask = [bool](Get-ScheduledTask -TaskName 'MeshCaddy' -ErrorAction SilentlyContinue)
+if (-not $useTask) {
+  if (-not (Get-Service MeshCaddy -ErrorAction SilentlyContinue)) {
+    & sc.exe create MeshCaddy start= auto binPath= $caddyCmd DisplayName= 'Mesh HTTPS (Caddy)' | Out-Null
+    & sc.exe failure MeshCaddy reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
+  }
+  try { Restart-Service MeshCaddy -ErrorAction Stop } catch { try { Start-Service MeshCaddy -ErrorAction Stop } catch {} }
+  Start-Sleep -Seconds 4
+  if ((Get-Service MeshCaddy -ErrorAction SilentlyContinue).Status -ne 'Running') {
+    Warn 'Caddy would not run as a service here; using a startup task instead.'
+    & sc.exe delete MeshCaddy | Out-Null
+    $useTask = $true
+  }
+}
+if ($useTask) {
+  Get-Process caddy -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  $ca = New-ScheduledTaskAction -Execute "$Bin\caddy.exe" -Argument "run --config $Base\Caddyfile" -WorkingDirectory $Base
+  Register-ScheduledTask -TaskName 'MeshCaddy' -Action $ca -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -Principal $principal -Force | Out-Null
+  Start-ScheduledTask -TaskName 'MeshCaddy'
+}
+
+# ---------------------------------------------------------------- Windows firewall
+foreach ($port in 80, 443) {
+  if (-not (Get-NetFirewallRule -Name "Mesh-$port" -ErrorAction SilentlyContinue)) {
+    New-NetFirewallRule -Name "Mesh-$port" -DisplayName "Mesh HTTPS port $port" -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow | Out-Null
+  }
+}
+
+# ---------------------------------------------------------------- check
+Say 'Starting...'
+$ok = $false; $status = $null
+for ($i = 0; $i -lt 30; $i++) {
+  try { $status = Invoke-RestMethod -TimeoutSec 2 'http://127.0.0.1:8080/api/status'; $ok = $true; break } catch { Start-Sleep -Seconds 1 }
+}
+if (-not $ok) { if (Test-Path "$Logs\mesh.log") { Get-Content "$Logs\mesh.log" -Tail 30 }; Fail 'Mesh did not start. The log is above.' }
+if (Test-Path "$App.old") { Remove-Item -Recurse -Force "$App.old" -ErrorAction SilentlyContinue }
+
+Write-Host "`n  Mesh is online:  $Url" -ForegroundColor Green
+Write-Host '  (HTTPS is set up by Caddy on the first visit; give it ~30 seconds.)'
+if ($status.setup) { Warn "No logins yet. Open $Url NOW and create the admin account: the first person to open it becomes admin." }
+elseif (-not $status.google.connected) { Warn 'Google is not connected on the server yet: log in as admin and finish Admin -> Google.' }
+Write-Host "`n  Logs:     $Logs\mesh.log`n  Restart:  Stop-ScheduledTask Mesh; Start-ScheduledTask Mesh`n"

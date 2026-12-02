@@ -15,11 +15,18 @@ if (!existsSync(confPath)) {
   const ex = join(ROOT, 'config.example.json');
   writeFileSync(confPath, existsSync(ex) ? readFileSync(ex) : JSON.stringify({ port: 8080, sheetId: '', keyFile: 'google-key.json', backupDays: 30 }, null, 2));
 }
-type Conf = { port?: number; sheetId: string; keyFile?: string; dataDir?: string; backupDays?: number; sheetsBase?: string; driveBase?: string; tokenUrl?: string };
+type Conf = { port?: number; host?: string; backupDir?: string; publicUrl?: string; trustProxy?: boolean; sheetId: string; keyFile?: string; dataDir?: string; backupDays?: number; sheetsBase?: string; driveBase?: string; tokenUrl?: string };
 const conf = JSON.parse(readFileSync(confPath, 'utf8')) as Conf;
 const saveConf = () => writeFileSync(confPath, JSON.stringify(conf, null, 2));
 const keyFile = resolve(ROOT, conf.keyFile ?? 'google-key.json');
 const dataDir = resolve(ROOT, conf.dataDir ?? 'data');
+// Behind a reverse proxy (the Azure VM runs Caddy in front): trust its X-Forwarded-* headers.
+const trustProxy = !!conf.trustProxy || process.env.TRUST_PROXY === '1';
+const fwd = (req: IncomingMessage, h: string) => String(req.headers[h] ?? '').split(',')[0].trim();
+const clientIp = (req: IncomingMessage) => (trustProxy && fwd(req, 'x-forwarded-for')) || req.socket.remoteAddress || '';
+const isHttps = (req: IncomingMessage) => trustProxy && fwd(req, 'x-forwarded-proto') === 'https';
+const sessionCookie = (req: IncomingMessage, token: string, maxAge = 60 * 86400) =>
+  `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${isHttps(req) ? '; Secure' : ''}`;
 const db = openDb(join(dataDir, 'ledger.db'));
 
 // The Google connection can be set up later from the browser, so it starts empty.
@@ -139,38 +146,38 @@ route('POST', '/api/google/check', 'none', async ({ user }) => {
   return googleStatus();
 });
 
-route('POST', '/api/setup', 'none', async ({ body, res }) => {
+route('POST', '/api/setup', 'none', async ({ body, req, res }) => {
   if (db.userCount() > 0) fail(403, 'Already set up');
   const pw = s(body.password, 200); if (pw.length < 6) fail(400, 'Password needs at least 6 characters');
   const id = db.createUser({ username: s(body.username, 40) || fail(400, 'Pick a username'), display: s(body.display, 40) || s(body.username, 40), member: s(body.member, 40), role: 'admin', password: pw });
   db.log(s(body.display, 40), 'created the first admin account');
   const token = db.newSession(id);
-  res.setHeader('set-cookie', `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 86400}`);
+  res.setHeader('set-cookie', sessionCookie(req, token));
   return { ok: true };
 });
 
 route('POST', '/api/login', 'none', async ({ body, req, res }) => {
-  const ip = req.socket.remoteAddress ?? '';
+  const ip = clientIp(req);
   const f = fails.get(ip);
   if (f && f.n >= 8 && f.until > Date.now()) fail(429, 'Too many tries. Wait 10 minutes.');
   const u = db.login(s(body.username, 40), s(body.password, 200));
   if (!u) { fails.set(ip, { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + 600_000 }); fail(401, 'Wrong username or password'); }
   fails.delete(ip);
   const token = db.newSession(u!.id);
-  res.setHeader('set-cookie', `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 86400}`);
+  res.setHeader('set-cookie', sessionCookie(req, token));
   return { me: pub(u) };
 });
 route('POST', '/api/logout', 'user', async ({ req, res }) => {
   const t = cookie(req, 'nhl'); if (t) db.endSession(t);
-  res.setHeader('set-cookie', 'nhl=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  res.setHeader('set-cookie', sessionCookie(req, '', 0));
   return { ok: true };
 });
-route('POST', '/api/password', 'user', async ({ body, user, res }) => {
+route('POST', '/api/password', 'user', async ({ body, user, req, res }) => {
   const next = s(body.next, 200); if (next.length < 6) fail(400, 'New password needs at least 6 characters');
   if (!db.login(user!.username, s(body.current, 200))) fail(400, 'Current password is wrong');
   db.setPassword(user!.id, next, false);
   const token = db.newSession(user!.id);
-  res.setHeader('set-cookie', `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 86400}`);
+  res.setHeader('set-cookie', sessionCookie(req, token));
   return { ok: true };
 });
 
@@ -441,13 +448,13 @@ route('GET', '/api/qr/:t', 'user', async ({ url }) => {
   const q = qrCodes.get(url.pathname.split('/').pop() ?? '');
   return { used: !!q?.used, expired: !q || (!q.used && q.exp < Date.now()) };
 });
-route('POST', '/api/qr-claim', 'none', async ({ body, res }) => {
+route('POST', '/api/qr-claim', 'none', async ({ body, req, res }) => {
   const q = qrCodes.get(s(body.t, 64));
   if (!q || q.used || q.exp < Date.now()) fail(410, 'This QR code has expired. Make a new one on the PC.');
   const u = db.user(q!.userId) ?? fail(404, 'That login no longer exists');
   q!.used = true;
   const token = db.newSession(u!.id);
-  res.setHeader('set-cookie', `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 86400}`);
+  res.setHeader('set-cookie', sessionCookie(req, token));
   db.log(u!.display, 'logged in on a phone with a QR code', q!.by !== u!.display ? `code from ${q!.by}` : '');
   return { me: pub(u!) };
 });
@@ -456,6 +463,8 @@ route('POST', '/api/qr-claim', 'none', async ({ body, res }) => {
 type Card = { token: string; at: string };
 const cardsAll = () => db.kvGet<Record<string, Card>>('cards', {});
 function baseUrl(req: IncomingMessage) {
+  if (conf.publicUrl) return conf.publicUrl.replace(/\/+$/, '');
+  if (trustProxy) return `${isHttps(req) ? 'https' : 'http'}://${fwd(req, 'x-forwarded-host') || req.headers.host}`;
   const host = String(req.headers.host ?? '');
   const local = !host || /^(localhost|127\.|\[::1\])/.test(host);
   return local ? (lanAddresses()[0] ?? `http://${host}`) : `http://${host}`;
@@ -479,7 +488,7 @@ route('POST', '/api/cards/:id/reset', 'user', async ({ req, user, url }) => {
   return cardOut(u!, req, true);
 });
 route('POST', '/api/card-claim', 'none', async ({ body, req, res }) => {
-  const ip = req.socket.remoteAddress ?? '';
+  const ip = clientIp(req);
   const f = fails.get(ip);
   if (f && f.n >= 8 && f.until > Date.now()) fail(429, 'Too many tries. Wait 10 minutes.');
   const t = s(body.t, 64);
@@ -487,7 +496,7 @@ route('POST', '/api/card-claim', 'none', async ({ body, req, res }) => {
   const u = hit ? db.user(Number(hit[0])) : undefined;
   if (!u) { fails.set(ip, { n: (f && f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + 600_000 }); fail(410, 'This login card no longer works. Ask an admin for a new one.'); }
   const token = db.newSession(u!.id);
-  res.setHeader('set-cookie', `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 86400}`);
+  res.setHeader('set-cookie', sessionCookie(req, token));
   db.log(u!.display, 'logged in with their login card');
   return { me: pub(u!) };
 });
@@ -616,7 +625,7 @@ async function watch() {
 setInterval(watch, 4000);
 
 // ---------------------------------------------------------------- backups
-const backupDir = join(ROOT, 'backups');
+const backupDir = conf.backupDir ? resolve(ROOT, conf.backupDir) : join(ROOT, 'backups');
 function listBackups() {
   if (!existsSync(backupDir)) return [];
   return readdirSync(backupDir).filter(f => f.endsWith('.xlsx')).sort().reverse().map(f => ({ file: f, size: statSync(join(backupDir, f)).size }));
@@ -677,8 +686,9 @@ server.on('error', (e: NodeJS.ErrnoException) => {
   if (e.code === 'EADDRINUSE') { console.log(`\n  Mesh is already running at http://localhost:${PORT}\n`); process.exit(0); }
   throw e;
 });
-server.listen(PORT, '0.0.0.0', async () => {
+server.listen(PORT, conf.host ?? '0.0.0.0', async () => {
   console.log('\n  Mesh (New House) is running. Keep this window open.');
+  if (conf.publicUrl) console.log(`  Online at:      ${conf.publicUrl}`);
   console.log(`  On this PC:     http://localhost:${PORT}`);
   for (const a of lanAddresses()) console.log(`  On phones (same Wi-Fi): ${a}`);
   console.log('  (Phones need the firewall opened once: run allow-firewall.bat)');

@@ -1,0 +1,107 @@
+<#
+  Mesh - one-command deploy to your Azure VM: Windows Server or Ubuntu/Debian (detected automatically).
+
+  First time:   .\Deploy.bat azureuser@20.10.30.40
+  With a key:   .\Deploy.bat azureuser@20.10.30.40 -Key C:\Users\nabil\.ssh\mesh-vm.pem
+  Own domain:   .\Deploy.bat azureuser@20.10.30.40 -Domain mesh.synclabscript.dev
+  Update later: .\Deploy.bat                          (remembers the server)
+
+  The first deploy copies your logins, photos, history, Google key and sheet link from this PC.
+  Later deploys only update the code. Add -PushData to copy this PC's data over the server's again
+  (the server's old data is kept in a dated folder).
+#>
+param(
+  [Parameter(Position = 0)] [string]$Server,
+  [string]$Key,
+  [string]$Domain,
+  [switch]$PushData
+)
+$ErrorActionPreference = 'Stop'
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+$Saved = Join-Path $PSScriptRoot '.target.json'
+
+function Say($t)  { Write-Host "`n  > $t" -ForegroundColor Green }
+function Fail($t) { Write-Host "`n  x $t`n" -ForegroundColor Red; exit 1 }
+
+Write-Host "`n  Mesh - deploy to server" -ForegroundColor Cyan
+
+# remember the server between runs
+$prev = if (Test-Path $Saved) { Get-Content $Saved -Raw | ConvertFrom-Json } else { $null }
+if (-not $Server -and $prev) { $Server = $prev.server }
+if (-not $Key -and $prev -and $prev.key) { $Key = $prev.key }
+if (-not $Domain -and $prev -and $prev.domain) { $Domain = $prev.domain }
+if (-not $Server) { Fail "Tell me the server, e.g.  .\Deploy.bat azureuser@20.10.30.40" }
+if ($Server -notmatch '@') { Fail "Use user@address, e.g. azureuser@20.10.30.40 (the user name from the Azure portal)" }
+@{ server = $Server; key = $Key; domain = $Domain } | ConvertTo-Json | Set-Content $Saved
+
+foreach ($c in 'ssh', 'scp', 'tar', 'node') { if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { Fail "$c is missing. Windows 10/11 has ssh, scp and tar built in; Node comes with Mesh." } }
+$sshArgs = @('-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=20')
+if ($Key) { if (-not (Test-Path $Key)) { Fail "Key file not found: $Key" }; $sshArgs += @('-i', $Key) }
+
+Say "Checking the connection to $Server..."
+# Windows servers answer "Windows_NT" here; Linux prints the text unchanged.
+$os = (& ssh @sshArgs -o BatchMode=no -o ConnectTimeout=15 $Server 'echo %OS%') | Select-Object -Last 1
+if ($LASTEXITCODE -ne 0) { Fail "Can't log in to $Server. Check the address, user name and key (-Key path\to\key.pem), that port 22 is open in Azure, and (Windows VM) that OpenSSH Server is on: see README, Hosting online." }
+$IsWin = "$os".Trim() -eq 'Windows_NT'
+if ($IsWin) { Write-Host '  Windows server.' } else { Write-Host '  Linux server.' }
+
+# ---------------------------------------------------------------- pack
+$Tmp = Join-Path $env:TEMP "mesh-deploy-$(Get-Random)"
+New-Item -ItemType Directory -Path "$Tmp\app", "$Tmp\upload" | Out-Null
+try {
+  Say "Packing the app..."
+  $exclude = @('node_modules', '.git', 'data', 'backups', 'client/dist', 'deploy/.target.json', 'config.json', 'google-key.json', '*-key.json', '*.pem', 'push.bundle')
+  $tarEx = $exclude | ForEach-Object { "--exclude=$_" }
+  & tar -cf "$Tmp\app.tar" @tarEx -C $Root .
+  if ($LASTEXITCODE -ne 0) { Fail "Packing failed." }
+  & tar -xf "$Tmp\app.tar" -C "$Tmp\app"; Remove-Item "$Tmp\app.tar"
+
+  # data from this PC (the server only uses it the first time, or with -PushData)
+  if (Test-Path 'config.json') { Copy-Item 'config.json' "$Tmp\upload\config.json" }
+  $conf = if (Test-Path 'config.json') { Get-Content 'config.json' -Raw | ConvertFrom-Json } else { $null }
+  $keyFile = if ($conf -and $conf.keyFile) { $conf.keyFile } else { 'google-key.json' }
+  if (Test-Path $keyFile) { Copy-Item $keyFile "$Tmp\upload\google-key.json" }
+  $dataDir = if ($conf -and $conf.dataDir) { $conf.dataDir } else { 'data' }
+  if (Test-Path "$dataDir\ledger.db") {
+    New-Item -ItemType Directory -Path "$Tmp\upload\data" | Out-Null
+    # a clean copy even while Mesh is running on this PC
+    & node scripts/snapshot-db.mjs "$dataDir\ledger.db" "$Tmp\upload\data\ledger.db"
+    if ($LASTEXITCODE -ne 0) { Fail "Could not copy the database." }
+    foreach ($d in 'photos', 'avatars') { if (Test-Path "$dataDir\$d") { Copy-Item -Recurse "$dataDir\$d" "$Tmp\upload\data\$d" } }
+  } else {
+    Write-Host "  (No logins on this PC yet: you'll create the admin on the server.)" -ForegroundColor Yellow
+  }
+
+  & tar -czf "$Tmp\mesh-bundle.tgz" -C $Tmp app upload
+  $mb = [math]::Round((Get-Item "$Tmp\mesh-bundle.tgz").Length / 1MB, 1)
+
+  Say "Uploading ($mb MB)..."
+  if ($IsWin) {
+    # lands in the admin user's home folder on the VM
+    & scp @sshArgs -q "$Tmp\mesh-bundle.tgz" "deploy/setup-windows.ps1" "${Server}:"
+    if ($LASTEXITCODE -ne 0) { Fail "Upload failed." }
+    Say "Setting up the server..."
+    $flags = '-Bundle mesh-bundle.tgz'
+    if ($Domain) { $flags += " -Domain $Domain" }
+    if ($PushData) { $flags += ' -PushData' }
+    # sent encoded so no quotes have to survive ssh and cmd.exe
+    $remote = "Set-Location `$HOME; & .\setup-windows.ps1 $flags; `$c = `$LASTEXITCODE; Remove-Item mesh-bundle.tgz, setup-windows.ps1 -ErrorAction SilentlyContinue; exit `$c"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remote))
+    & ssh @sshArgs $Server "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
+  } else {
+    & scp @sshArgs -q "$Tmp\mesh-bundle.tgz" "deploy/setup.sh" "${Server}:/tmp/"
+    if ($LASTEXITCODE -ne 0) { Fail "Upload failed." }
+    Say "Setting up the server..."
+    $flags = '--bundle /tmp/mesh-bundle.tgz'
+    if ($Domain) { $flags += " --domain $Domain" }
+    if ($PushData) { $flags += ' --push-data' }
+    & ssh @sshArgs -t $Server "sed -i 's/\r$//' /tmp/setup.sh && sudo bash /tmp/setup.sh $flags; s=`$?; rm -f /tmp/mesh-bundle.tgz /tmp/setup.sh; exit `$s"
+  }
+  if ($LASTEXITCODE -ne 0) { Fail "Server setup failed (see above)." }
+
+  Write-Host "  In Azure: VM -> Networking -> allow inbound ports 80 and 443 (HTTP, HTTPS) if the page doesn't open." -ForegroundColor DarkGray
+  Write-Host "  Next time just run .\Deploy.bat to update.`n" -ForegroundColor DarkGray
+} finally {
+  Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
+}

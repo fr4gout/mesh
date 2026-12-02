@@ -9,3 +9,7 @@ google-key.json
 data/
 backups/
 client/public/favicon.ico
+
+# deploy: remembered server address
+deploy/.target.json
+*.pem
