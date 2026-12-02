@@ -115,7 +115,6 @@ if [ -d "$UP/data" ] && { [ ! -f "$VAR/data/ledger.db" ] || [ "$PUSH_DATA" = 1 ]
     warn "Old server data kept in $KEEP"
   fi
   cp -a "$UP/data/." "$VAR/data/"
-  rm -f "$VAR/data/ledger.db-wal" "$VAR/data/ledger.db-shm"
   say "Logins, photos and history copied from the PC."
 fi
 chown -R mesh:mesh "$VAR"; chmod 700 "$VAR"; chmod 600 "$CONF"; [ -f "$VAR/google-key.json" ] && chmod 600 "$VAR/google-key.json"

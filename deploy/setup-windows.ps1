@@ -145,7 +145,6 @@ if ((Test-Path "$Up\data") -and ((-not (Test-Path "$Var\data\ledger.db")) -or $P
     Warn "Old server data kept in $keep"
   }
   Copy-Item "$Up\data\*" "$Var\data" -Recurse -Force
-  Remove-Item "$Var\data\ledger.db-wal", "$Var\data\ledger.db-shm" -ErrorAction SilentlyContinue
   Say 'Logins, photos and history copied from the PC.'
 }
 # only SYSTEM and Administrators may read the secrets

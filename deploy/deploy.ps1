@@ -5,6 +5,9 @@
   With a key:   .\Deploy.bat azureuser@20.10.30.40 -Key C:\Users\nabil\.ssh\mesh-vm.pem
   Own domain:   .\Deploy.bat azureuser@20.10.30.40 -Domain mesh.synclabscript.dev
   Update later: .\Deploy.bat                          (remembers the server)
+  On the VM itself (Remote Desktop, as administrator):
+                .\Deploy.bat here -Domain mesh.synclabscript.dev
+                (put data\, config.json and google-key.json from the PC in this folder first, or add -Restore backup.tgz)
 
   The first deploy copies your logins, photos, history, Google key and sheet link from this PC.
   Later deploys only update the code. Add -PushData to copy this PC's data over the server's again
@@ -36,25 +39,34 @@ $prev = if (Test-Path $Saved) { Get-Content $Saved -Raw | ConvertFrom-Json } els
 if (-not $Server -and $prev) { $Server = $prev.server }
 if (-not $Key -and $prev -and $prev.key) { $Key = $prev.key }
 if (-not $Domain -and $prev -and $prev.domain) { $Domain = $prev.domain }
-if (-not $Server) { Fail "Tell me the server, e.g.  .\Deploy.bat azureuser@20.10.30.40" }
+if (-not $Server) { Fail "Tell me the server, e.g.  .\Deploy.bat azureuser@20.10.30.40   (or  .\Deploy.bat here  on the VM itself)" }
+$Here = $Server -eq 'here'
 if ($Restore) {
   if (-not (Test-Path $Restore)) { Fail "Backup file not found: $Restore" }
   $Restore = (Resolve-Path $Restore).Path
   $PushData = $true
 }
-if ($Server -notmatch '@') { Fail "Use user@address, e.g. azureuser@20.10.30.40 (the user name from the Azure portal)" }
+if (-not $Here -and $Server -notmatch '@') { Fail "Use user@address, e.g. azureuser@20.10.30.40 (the user name from the Azure portal)" }
 @{ server = $Server; key = $Key; domain = $Domain } | ConvertTo-Json | Set-Content $Saved
 
-foreach ($c in 'ssh', 'scp', 'tar', 'node') { if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { Fail "$c is missing. Windows 10/11 has ssh, scp and tar built in; Node comes with Mesh." } }
+$need = if ($Here) { @('tar') } else { @('ssh', 'scp', 'tar') }
+foreach ($c in $need) { if (-not (Get-Command $c -ErrorAction SilentlyContinue)) { Fail "$c is missing. Windows 10/11 and Server 2019+ have it built in." } }
+if ($Here) {
+  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if (-not $isAdmin) { Fail 'Open PowerShell or Command Prompt with "Run as administrator", then run Deploy here again.' }
+}
 $sshArgs = @('-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=20')
 if ($Key) { if (-not (Test-Path $Key)) { Fail "Key file not found: $Key" }; $sshArgs += @('-i', $Key) }
 
+$IsWin = $true
+if (-not $Here) {
 Say "Checking the connection to $Server..."
 # Windows prints "Windows_NT" here (cmd fills %OS%, PowerShell fills $env:OS); Linux prints neither.
 $os = (& ssh @sshArgs -o BatchMode=no -o ConnectTimeout=15 $Server 'echo %OS% $env:OS') -join ' ' 
 if ($LASTEXITCODE -ne 0) { Fail "Can't log in to $Server. Check the address, user name and key (-Key path\to\key.pem), that port 22 is open in Azure, and (Windows VM) that OpenSSH Server is on: see README, Hosting online." }
 $IsWin = "$os" -match 'Windows_NT'
 if ($IsWin) { Write-Host '  Windows server.' } else { Write-Host '  Linux server.' }
+} else { Write-Host '  Setting up this machine.' }
 
 # ---------------------------------------------------------------- pack
 $Tmp = Join-Path $env:TEMP "mesh-deploy-$(Get-Random)"
@@ -87,8 +99,12 @@ try {
   if (Test-Path "$dataDir\ledger.db") {
     New-Item -ItemType Directory -Path "$Tmp\upload\data" | Out-Null
     # a clean copy even while Mesh is running on this PC
-    & node scripts/snapshot-db.mjs "$dataDir\ledger.db" "$Tmp\upload\data\ledger.db"
-    if ($LASTEXITCODE -ne 0) { Fail "Could not copy the database." }
+    $snap = $false
+    if (Get-Command node -ErrorAction SilentlyContinue) { & node scripts/snapshot-db.mjs "$dataDir\ledger.db" "$Tmp\upload\data\ledger.db" 2>$null; $snap = ($LASTEXITCODE -eq 0) }
+    if (-not $snap) {
+      # no suitable Node here: copy the database files as they are (close Mesh where they came from first)
+      foreach ($f in 'ledger.db', 'ledger.db-wal', 'ledger.db-shm') { if (Test-Path "$dataDir\$f") { Copy-Item "$dataDir\$f" "$Tmp\upload\data\$f" -Force } }
+    }
     foreach ($d in 'photos', 'avatars') { if (Test-Path "$dataDir\$d") { Copy-Item -Recurse "$dataDir\$d" "$Tmp\upload\data\$d" } }
   } else {
     Write-Host "  (No logins on this PC yet: you'll create the admin on the server.)" -ForegroundColor Yellow
@@ -98,6 +114,13 @@ try {
   & tar -czf "$Tmp\mesh-bundle.tgz" -C $Tmp app upload
   $mb = [math]::Round((Get-Item "$Tmp\mesh-bundle.tgz").Length / 1MB, 1)
 
+  if ($Here) {
+    Say "Setting up this machine..."
+    $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'setup-windows.ps1'), '-Bundle', "$Tmp\mesh-bundle.tgz")
+    if ($Domain) { $args2 += @('-Domain', $Domain) }
+    if ($PushData) { $args2 += '-PushData' }
+    & powershell.exe @args2
+  } else {
   Say "Uploading ($mb MB)..."
   if ($IsWin) {
     # lands in the admin user's home folder on the VM
@@ -120,9 +143,10 @@ try {
     if ($PushData) { $flags += ' --push-data' }
     & ssh @sshArgs -t $Server "sed -i 's/\r$//' /tmp/setup.sh && sudo bash /tmp/setup.sh $flags; s=`$?; rm -f /tmp/mesh-bundle.tgz /tmp/setup.sh; exit `$s"
   }
+  }
   if ($LASTEXITCODE -ne 0) { Fail "Server setup failed (see above)." }
 
-  Write-Host "  In Azure: VM -> Networking -> allow inbound ports 80 and 443 (HTTP, HTTPS) if the page doesn't open." -ForegroundColor DarkGray
+  Write-Host "  In Azure: VM -> Network settings -> allow inbound ports 80 and 443 (HTTP, HTTPS) if the page doesn't open." -ForegroundColor DarkGray
   Write-Host "  Next time just run .\Deploy.bat to update.`n" -ForegroundColor DarkGray
 } finally {
   Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue

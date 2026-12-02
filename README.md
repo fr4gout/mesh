@@ -148,6 +148,12 @@ It prints the address when done, like `https://20-10-30-40.sslip.io` (a free nam
 Deploy -Domain mesh.synclabscript.dev
 ```
 
+**Or deploy on the VM itself** (Remote Desktop, no SSH needed):
+1. On the VM, get the code: `git clone https://github.com/fr4gout/mesh` (or in the browser, logged in to GitHub: Code → Download ZIP, then extract).
+2. Close Mesh on your PC, then copy `data\`, `config.json` and `google-key.json` from the PC's mesh folder into the VM's mesh folder (copy and paste works over Remote Desktop). Or use a full backup file with `-Restore`.
+3. Open PowerShell **as administrator** in that folder and run `.\Deploy.bat here -Domain mesh.synclabscript.dev`
+4. Later updates on the VM: `git pull` (or a fresh ZIP), then `.\Deploy.bat here`. Your data stays in `C:\Mesh\var`.
+
 **Update after changes:** just run `Deploy`. It remembers the server and only updates the code; data on the server is kept.
 
 **Copy this PC's data over the server's again:** `Deploy -PushData` (the server's old data is kept in a dated folder on the VM).
