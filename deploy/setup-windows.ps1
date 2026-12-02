@@ -247,11 +247,18 @@ foreach ($port in 80, 443) {
 
 # ---------------------------------------------------------------- check
 Say 'Starting...'
-$ok = $false; $status = $null
-for ($i = 0; $i -lt 30; $i++) {
-  try { $status = Invoke-RestMethod -TimeoutSec 2 "http://127.0.0.1:$Port/api/status"; $ok = $true; break } catch { Start-Sleep -Seconds 1 }
+# Invoke-WebRequest -UseBasicParsing works on every Windows Server (Invoke-RestMethod can fail there)
+$ok = $false; $status = $null; $lastErr = ''
+for ($i = 0; $i -lt 60; $i++) {
+  try {
+    $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$Port/api/status"
+    $status = $r.Content | ConvertFrom-Json; $ok = $true; break
+  } catch { $lastErr = $_.Exception.Message; Start-Sleep -Seconds 1 }
 }
-if (-not $ok) { if (Test-Path "$Logs\mesh.log") { Get-Content "$Logs\mesh.log" -Tail 30 }; Fail 'Mesh did not start. The log is above.' }
+if (-not $ok) {
+  if (Test-Path "$Logs\mesh.log") { Get-Content "$Logs\mesh.log" -Tail 30 }
+  Fail "Mesh did not answer on port $Port ($lastErr). The log is above."
+}
 if (Test-Path "$App.old") { Remove-Item -Recurse -Force "$App.old" -ErrorAction SilentlyContinue }
 
 Write-Host "`n  Mesh is online:  $Url" -ForegroundColor Green
