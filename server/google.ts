@@ -49,18 +49,38 @@ export function makeGoogle(c: GoogleConfig) {
     return token.value;
   }
 
+  // Google allows 60 sheet reads per minute for this key. Stay under it so we never get 429.
+  const READS_PER_MIN = 55;
+  const reads: number[] = [];
+  async function readSlot(): Promise<void> {
+    for (;;) {
+      const now = Date.now();
+      while (reads.length && now - reads[0] > 60_000) reads.shift();
+      if (reads.length < READS_PER_MIN) { reads.push(now); return; }
+      await new Promise(r => setTimeout(r, 60_000 - (now - reads[0]) + 50));
+    }
+  }
+
   async function call(url: string, init: RequestInit = {}, raw = false): Promise<any> {
+    const isRead = (init.method ?? 'GET') === 'GET' && url.startsWith(sheets);
     for (let attempt = 0; ; attempt++) {
+      if (isRead) await readSlot();
       const res = await fetch(url, {
         ...init,
         headers: { authorization: `Bearer ${await getToken()}`, 'content-type': 'application/json', ...(init.headers ?? {}) },
       });
       if (res.ok) return raw ? Buffer.from(await res.arrayBuffer()) : res.json();
-      if ((res.status === 429 || res.status >= 500) && attempt < 4) {
+      // Quota is per minute, so keep waiting (about 45 s in total) before giving up.
+      if (res.status === 429 && attempt < 5) {
+        await new Promise(r => setTimeout(r, 1500 * 2 ** attempt + Math.random() * 500));
+        continue;
+      }
+      if (res.status >= 500 && attempt < 4) {
         await new Promise(r => setTimeout(r, 400 * 2 ** attempt + Math.random() * 300));
         continue;
       }
       const text = await res.text();
+      if (res.status === 429) throw new Error('Google is busy right now (too many reads this minute). Wait a minute and try again.');
       if (res.status === 403) throw new Error(`Google refused access. Share the sheet with ${key.client_email} as Editor. (${text.slice(0, 200)})`);
       throw new Error(`Google API ${res.status}: ${text.slice(0, 300)}`);
     }

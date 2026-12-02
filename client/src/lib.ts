@@ -22,7 +22,7 @@ export type Settings = {
   members: { name: string; pays: string }[]; types: string[]; methods: string[]; categories: string[];
 };
 export type DashRow = { title: string; key: string; spent: number; paidIn: number; meals: number; rate: number; rentUtil: number; elec: number; net: number; khala: number; total: number };
-export type Boot = { me: Me; months: { title: string; key: string }[]; open: string; settings: Settings; dashboard: DashRow[]; lan: string[]; pending: number };
+export type Boot = { me: Me; months: { title: string; key: string }[]; open: string; settings: Settings; dashboard: DashRow[]; lan: string[]; pending: number; avatars?: Record<string, number> };
 export type UserRow = { id: number; username: string; display: string; member: string; role: Role; mustChange: number };
 
 // ---------------------------------------------------------------- api
@@ -126,6 +126,22 @@ export function fileToJpeg(file: File, max = 1400, q = 0.8): Promise<string> {
       const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
       ok(c.toDataURL('image/jpeg', q));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('Could not read that photo')); };
+    img.src = url;
+  });
+}
+/** Profile photo: centre square crop, 512px, JPEG. */
+export function fileToSquare(file: File, size = 512, q = 0.86): Promise<string> {
+  return new Promise((ok, bad) => {
+    if (!/^image\//.test(file.type)) { bad(new Error('Pick a photo (JPG, PNG or WebP)')); return; }
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const side = Math.min(img.width, img.height), k = Math.min(1, size / side);
+      const c = document.createElement('canvas'); c.width = c.height = Math.round(side * k);
+      const x = c.getContext('2d')!; x.imageSmoothingQuality = 'high';
+      x.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', q));
     };
     img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('Could not read that photo')); };
     img.src = url;

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, useHash, useResource, type Boot, type Extras, type Me, type Month, type Payment } from './lib.ts';
-import { Avatar, Icon, Live, Logo, Select, Sheet, ToastHost, useStackLabels, useToast } from './ui.tsx';
+import { Avatar, Icon, Live, Logo, Select, Sheet, ToastHost, setAvatars, useStackLabels, useToast } from './ui.tsx';
 import { APP, HOUSE } from './brand.ts';
 import { Today } from './views/Today.tsx';
 import { Meals } from './views/Meals.tsx';
@@ -115,6 +115,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
     }, 350);
   });
   useEffect(() => { setMore(false); window.scrollTo({ top: 0 }); }, [route]);
+  useEffect(() => { setAvatars(b?.avatars); }, [b?.avatars]);
 
   if (boot.error && !b) return <div className="auth"><div className="card margin"><h2>Couldn't load the sheet</h2><p className="muted" style={{ margin: '8px 0 14px' }}>{boot.error}</p><button className="btn" onClick={boot.reload}>Try again</button></div></div>;
   if (!b) return <div className="auth"><div className="skel" style={{ width: 320, height: 260 }} /></div>;

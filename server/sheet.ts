@@ -206,28 +206,47 @@ export function parseSettings(g: Grid): Settings {
 const hash = (t: string) => { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return h; };
 
 export function makeSheet(g: Google) {
-  const cache = new Map<string, { at: number; value: unknown }>();
-  const TTL = 4000;
-  async function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
-    const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < TTL) return hit.value as T;
-    const value = await load();
-    cache.set(key, { at: Date.now(), value });
-    return value;
+  // Data stays cached until something changes: our own writes and the sheet watcher
+  // call invalidate(). The TTL is only a safety net. Stale data is kept so that, if
+  // Google is slow or over quota, people still see the last data and can keep working.
+  const cache = new Map<string, { at: number; value: unknown; stale: boolean }>();
+  const loading = new Map<string, Promise<unknown>>();
+  const TTL = 120_000;
+  const STALE_WAIT = 2500;
+  function load<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    let p = loading.get(key) as Promise<T> | undefined;
+    if (!p) {
+      p = fn().then(value => { cache.set(key, { at: Date.now(), value, stale: false }); return value; })
+        .finally(() => loading.delete(key));
+      loading.set(key, p);
+    }
+    return p;
   }
-  const invalidate = () => cache.clear();
+  async function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const hit = cache.get(key);
+    if (hit && !hit.stale && Date.now() - hit.at < TTL) return hit.value as T;
+    const p = load(key, fn);
+    if (!hit) return p;
+    // Have an older copy: use the fresh one if it comes quickly, otherwise serve the old one.
+    p.catch(e => console.error(`  Sheet read failed (${key}), using last data:`, e instanceof Error ? e.message.slice(0, 120) : e));
+    const old = new Promise<T>(r => setTimeout(() => r(hit.value as T), STALE_WAIT));
+    return Promise.race([p.catch(() => hit.value as T), old]);
+  }
+  const invalidate = () => { for (const v of cache.values()) v.stale = true; };
 
   async function tabs() { return cached('tabs', () => g.tabs()); }
   async function months() {
     const t = await tabs();
     return t.map(x => ({ title: x.title, key: monthKey(x.title) })).filter((x): x is { title: string; key: string } => !!x.key).sort((a, b) => (a.key < b.key ? 1 : -1));
   }
-  async function month(title: string): Promise<Month> {
-    return cached('m:' + title, async () => {
+  /** fresh: skip any cached copy (for writes that add to what is already in a cell). */
+  async function month(title: string, fresh = false): Promise<Month> {
+    const fn = async () => {
       const range = `${q(title)}!A1:Z100`;
       const [[v], [f]] = await Promise.all([g.batchGet([range]), g.batchGet([range], 'FORMULA')]);
       return parseMonth(title, v, f);
-    });
+    };
+    return fresh ? load('m:' + title, fn) : cached('m:' + title, fn);
   }
   async function payments() { return cached('pay', async () => parsePayments((await g.batchGet([`'Payments Log'!B${PAY_FIRST}:H${PAY_LAST}`]))[0])); }
   async function items() { return cached('items', async () => parseItems((await g.batchGet([`'Bazar Items'!B${ITEM_FIRST}:J${ITEM_LAST}`]))[0])); }
@@ -268,7 +287,7 @@ export function makeSheet(g: Google) {
     },
     /** Adds a bazar trip to that day's cell: 500 then 300 becomes =500+300. */
     async addBazar(title: string, date: string, expr: string, shoppers: string[], desc: string) {
-      const m = await month(title);
+      const m = await month(title, true);
       const d = m.days.find(x => x.date === date);
       if (!d) throw new Error('That day is not in this month');
       const e = expr.replace(/\s|,|৳/g, '');

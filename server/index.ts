@@ -176,7 +176,7 @@ route('POST', '/api/password', 'user', async ({ body, user, res }) => {
 route('GET', '/api/sync', 'user', async () => ({ version: sync.version, at: sync.at, mode: sync.mode }));
 route('GET', '/api/boot', 'user', async ({ user }) => {
   const [months, settings, dashboard] = await Promise.all([sheet.months(), sheet.settings(), sheet.dashboard()]);
-  return { me: pub(user), months, open: months[0]?.title ?? '', settings, dashboard, lan: user!.role === 'admin' ? lanAddresses() : [], pending: db.pending(user!.role === 'admin' ? undefined : user!.id) };
+  return { me: pub(user), months, open: months[0]?.title ?? '', settings, dashboard, lan: user!.role === 'admin' ? lanAddresses() : [], pending: db.pending(user!.role === 'admin' ? undefined : user!.id), avatars: avatarVersions() };
 });
 route('GET', '/api/month', 'user', async ({ url }) => {
   const title = s(url.searchParams.get('title'));
@@ -385,6 +385,43 @@ route('DELETE', '/api/photos/:id', 'user', async ({ url, user }) => {
   try { unlinkSync(join(photoDir, p!.file)); } catch { /* already gone */ }
   db.delPhoto(p!.id); return { ok: true };
 });
+// profile photos: one per member name, stored on this PC (not in the Google Sheet)
+const avatarDir = join(dataDir, 'avatars');
+type AvatarMap = Record<string, { file: string; v: number }>;
+const avatarKey = (n: string) => n.trim().toLowerCase();
+const avatarMap = () => db.kvGet<AvatarMap>('avatars', {});
+const avatarVersions = () => Object.fromEntries(Object.entries(avatarMap()).map(([k, a]) => [k, a.v]));
+function avatarFor(user: User, body: any) {
+  const name = user.role === 'admin' && body?.member ? s(body.member, 40) : (user.member || user.display);
+  if (!name) fail(400, 'Your login has no name yet');
+  return name;
+}
+route('POST', '/api/avatar', 'user', async ({ body, user }) => {
+  const name = avatarFor(user!, body);
+  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.data ?? '')); if (!m) fail(400, 'That is not a photo');
+  const buf = Buffer.from(m![2], 'base64'); if (buf.length > 1_500_000) fail(413, 'Photo is too big');
+  mkdirSync(avatarDir, { recursive: true });
+  const map = avatarMap(); const k = avatarKey(name);
+  if (map[k]) { try { unlinkSync(join(avatarDir, map[k].file)); } catch { /* already gone */ } }
+  const file = `${k.replace(/[^a-z0-9]+/g, '-') || 'member'}-${Date.now()}.${m![1] === 'jpeg' ? 'jpg' : m![1]}`;
+  writeFileSync(join(avatarDir, file), buf);
+  map[k] = { file, v: Date.now() }; db.kvSet('avatars', map);
+  db.log(who(user), 'changed profile photo', name); broadcast('app', user!.display);
+  return { ok: true, avatars: avatarVersions() };
+});
+route('DELETE', '/api/avatar', 'user', async ({ url, user }) => {
+  const name = avatarFor(user!, { member: url.searchParams.get('member') });
+  const map = avatarMap(); const k = avatarKey(name);
+  if (map[k]) { try { unlinkSync(join(avatarDir, map[k].file)); } catch { /* already gone */ } delete map[k]; db.kvSet('avatars', map); }
+  db.log(who(user), 'removed profile photo', name); broadcast('app', user!.display);
+  return { ok: true, avatars: avatarVersions() };
+});
+route('GET', '/api/avatar/:name', 'user', async ({ url, res }) => {
+  const a = avatarMap()[avatarKey(decodeURIComponent(url.pathname.split('/').pop() ?? ''))] ?? fail(404, 'No photo');
+  const f = join(avatarDir, a!.file); if (!existsSync(f)) fail(404, 'Photo file is missing');
+  res.writeHead(200, { 'content-type': TYPES[extname(f)] ?? 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable' });
+  createReadStream(f).pipe(res);
+});
 route('POST', '/api/claims', 'user', async ({ body, user }) => {
   const title = s(body.title, 40); await guardMonth(user!, title);
   if (!user!.member) fail(400, 'Your login is not linked to a name in the sheet yet');
@@ -491,8 +528,12 @@ route('GET', '/api/events', 'user', async ({ req, res }) => {
   req.on('close', () => { clearInterval(ping); streams.delete(res); });
   return new Promise<void>(() => {}); // stays open
 });
+let lastHashCheck = 0;
 async function watch() {
   if (!live) return;
+  // Without the Drive API every check costs sheet reads, so check less often.
+  if (sync.mode === 'hash' && Date.now() - lastHashCheck < 20_000) return;
+  if (sync.mode === 'hash') lastHashCheck = Date.now();
   try {
     let mark: string;
     if (sync.mode === 'drive') {
@@ -555,7 +596,7 @@ const server = createServer(async (req, res) => {
     const out = await r!.fn({ req, res, url, user, body });
     if (res.headersSent) return; // event stream
     send(res, 200, out ?? { ok: true });
-    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
+    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 502;
     if (!(e instanceof HttpError)) console.error(new Date().toISOString(), e);

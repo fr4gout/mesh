@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
 import { useCountUp, nf, tk } from './lib.ts';
 
 // ---------------------------------------------------------------- icons (one stroke style)
@@ -62,11 +62,30 @@ export function MeshBg({ className = 'watermark' }: { className?: string }) {
 }
 
 const HUES = ['light-dark(#1A1A1A, #EDEDED)', 'light-dark(#3D3D3D, #CFCFCF)', 'light-dark(#5C5C5C, #B0B0B0)', 'light-dark(#7A7A7A, #929292)', 'light-dark(#2B2B2B, #DEDEDE)', 'light-dark(#4D4D4D, #BFBFBF)', 'light-dark(#6B6B6B, #A1A1A1)', 'light-dark(#888888, #828282)'];
-export function Avatar({ name, size = '' }: { name: string; size?: '' | 'sm' | 'lg' }) {
+// Profile photos: name (lowercase) → version. App sets it from /api/boot; every Avatar follows it.
+let avatarVersions: Record<string, number> = {};
+const avatarSubs = new Set<() => void>();
+export function setAvatars(map: Record<string, number> | undefined) {
+  const next = map ?? {};
+  if (JSON.stringify(next) === JSON.stringify(avatarVersions)) return;
+  avatarVersions = next; avatarSubs.forEach(f => f());
+}
+const subAvatars = (f: () => void) => { avatarSubs.add(f); return () => { avatarSubs.delete(f); }; };
+export const avatarUrl = (name: string, v: number) => `/api/avatar/${encodeURIComponent(name.trim().toLowerCase())}?v=${v}`;
+export function useAvatar(name: string) {
+  return useSyncExternalStore(subAvatars, () => avatarVersions[name.trim().toLowerCase()] ?? 0);
+}
+
+export function Avatar({ name, size = '' }: { name: string; size?: '' | 'sm' | 'lg' | 'xl' }) {
   const n = name.trim() || '?';
+  const v = useAvatar(n);
+  const [broken, setBroken] = useState(0);
   let h = 0; for (const ch of n.toLowerCase()) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const parts = n.replace(/\b(vai|bhai|apu)\b/gi, '').trim().split(/\s+/);
   const ini = (parts[0]?.[0] ?? '?') + (parts[1]?.[0] ?? '');
+  if (v && broken !== v) {
+    return <span className={'av has-img ' + size} aria-hidden="true"><img key={v} src={avatarUrl(n, v)} alt="" loading="lazy" decoding="async" onError={() => setBroken(v)} /></span>;
+  }
   return <span className={'av ' + size} style={{ background: HUES[h % HUES.length] }} aria-hidden="true">{ini.toUpperCase()}</span>;
 }
 
