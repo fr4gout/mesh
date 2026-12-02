@@ -161,10 +161,10 @@ function ThisPc() {
   const make = async () => { try { const r = await api<{ file: string }>('/api/backups', 'POST'); toast(`Saved ${r.file}`); backups.reload(); } catch (x) { toast((x as Error).message, true); } };
   return (
     <div className="grid">
-      <Card title="Open on phones" className="margin ruled">
-        <p className="muted" style={{ marginBottom: 12 }}>Phones on the same Wi-Fi as this PC open:</p>
+      <Card title={boot.online ? 'Open anywhere' : 'Open on phones'} className="margin ruled">
+        <p className="muted" style={{ marginBottom: 12 }}>{boot.online ? 'Mesh is online. Any phone or PC, on any internet, opens:' : 'Phones on the same Wi-Fi as this PC open:'}</p>
         {boot.lan.length ? boot.lan.map(a => <p key={a} className="fig" style={{ fontSize: 'clamp(20px,4vw,28px)', margin: '6px 0', overflowWrap: 'anywhere' }}>{a}</p>) : <p className="muted">No Wi-Fi address found on this PC.</p>}
-        <p className="muted small" style={{ marginTop: 12 }}>The PC must be on with the app running. If a phone can't connect, run allow-firewall.bat once (see README).</p>
+        <p className="muted small" style={{ marginTop: 12 }}>{boot.online ? 'Add it to the home screen from the browser menu to open Mesh like an app.' : 'The PC must be on with the app running. If a phone can\'t connect, run allow-firewall.bat once (see README).'}</p>
       </Card>
       <Card title="Backups of the sheet" aside={<button className="btn sm" onClick={make}>Back up now</button>}>
         <p className="muted small" style={{ marginBottom: 10 }}>A full copy of the Google Sheet is saved on this PC every day, in the backups folder. The last 30 are kept.</p>

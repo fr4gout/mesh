@@ -22,7 +22,7 @@ export type Settings = {
   members: { name: string; pays: string }[]; types: string[]; methods: string[]; categories: string[];
 };
 export type DashRow = { title: string; key: string; spent: number; paidIn: number; meals: number; rate: number; rentUtil: number; elec: number; net: number; khala: number; total: number };
-export type Boot = { me: Me; months: { title: string; key: string }[]; open: string; settings: Settings; dashboard: DashRow[]; lan: string[]; pending: number; avatars?: Record<string, number> };
+export type Boot = { me: Me; months: { title: string; key: string }[]; open: string; settings: Settings; dashboard: DashRow[]; lan: string[]; online?: boolean; pending: number; avatars?: Record<string, number> };
 export type UserRow = { id: number; username: string; display: string; member: string; role: Role; mustChange: number };
 
 // ---------------------------------------------------------------- api

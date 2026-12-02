@@ -187,7 +187,7 @@ route('POST', '/api/password', 'user', async ({ body, user, req, res }) => {
 route('GET', '/api/sync', 'user', async () => ({ version: sync.version, at: sync.at, mode: sync.mode }));
 route('GET', '/api/boot', 'user', async ({ user }) => {
   const [months, settings, dashboard] = await Promise.all([sheet.months(), sheet.settings(), sheet.dashboard()]);
-  return { me: pub(user), months, open: months[0]?.title ?? '', settings, dashboard, lan: user!.role === 'admin' ? lanAddresses() : [], pending: db.pending(user!.role === 'admin' ? undefined : user!.id), avatars: avatarVersions() };
+  return { me: pub(user), months, open: months[0]?.title ?? '', settings, dashboard, lan: user!.role === 'admin' ? (conf.publicUrl ? [conf.publicUrl.replace(/\/+$/, '')] : lanAddresses()) : [], online: !!conf.publicUrl, pending: db.pending(user!.role === 'admin' ? undefined : user!.id), avatars: avatarVersions() };
 });
 route('GET', '/api/month', 'user', async ({ url }) => {
   const title = s(url.searchParams.get('title'));
