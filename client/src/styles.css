@@ -1577,3 +1577,23 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.45; }
 .lc-reset { min-height: 30px; padding: 0 12px; }
 .lc-shine { opacity: 0; }
 .lc:hover .lc-shine { opacity: 1; }
+
+/* ---------------------------------------------------------------- Google Drive backup */
+.drive-card .card-h { gap: 10px; flex-wrap: wrap; }
+.drive-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.drive-steps > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--s2); animation: rise .5s var(--ease) both; }
+.drive-steps > li:nth-child(2) { animation-delay: 60ms; } .drive-steps > li:nth-child(3) { animation-delay: 120ms; } .drive-steps > li:nth-child(4) { animation-delay: 180ms; }
+.drive-steps > li > b { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 13px; }
+.drive-steps > li > div { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.drive-steps > li > div > .btn { justify-self: start; }
+.drive-code { width: 100%; font: 12px/1.45 ui-monospace, Consolas, monospace; padding: 10px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--sheet); color: var(--ink-2); resize: vertical; }
+.drive-url { display: flex; gap: 8px; flex-wrap: wrap; }
+.drive-url input { flex: 1 1 260px; min-width: 0; height: 46px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--sheet); color: var(--ink); font: 14px var(--font); }
+.drive-on { display: grid; gap: 16px; }
+.drive-state { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--s2); }
+.drive-state > i { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: var(--ink); color: var(--ink); animation: pulse 2.4s infinite; }
+.drive-state.bad > i { background: var(--coral); color: var(--coral); }
+.drive-state > div { display: grid; gap: 3px; }
+.drive-ctl { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 12px; }
+.drive-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 640px) { .drive-ctl { grid-template-columns: 1fr 1fr; } .drive-btns > * { flex: 1; } }

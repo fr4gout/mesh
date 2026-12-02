@@ -158,6 +158,29 @@ On a **Windows** VM: everything is in `C:\Mesh` (data in `C:\Mesh\var`, log in `
 
 On an **Ubuntu** VM: logs `sudo journalctl -u mesh -f`, restart `sudo systemctl restart mesh`. Data lives in `/var/lib/mesh`, the code in `/opt/mesh/app`.
 
+## 8. Backups and moving to another server
+
+**What is where**
+- The meals, bazar, rent and payments are in the **Google Sheet**: Google keeps them safe, nothing to do.
+- Everything else (logins, change history, requests, photos, profile photos, login cards, the sheet link and the Google key) is in a **full backup**, one `mesh-full-<date>.tgz` file.
+
+**Automatic backups to your Google Drive (set up once)**
+Admin → Phones & backups → **Backup to Google Drive**, follow the 4 steps (copy a small script into script.google.com, deploy it, paste its link). From then on Mesh sends a full backup every day to **My Drive / Mesh Backups / year / month** and keeps the newest 30 (both changeable). The card shows the last backup and any error; **Back up now** sends one immediately. The server also keeps its own copy of the last 7 days.
+
+You can also press **Download full backup** any time.
+
+**The VM is gone or broken: move to a new one (about 10 minutes)**
+1. Make a new VM in Azure (Windows Server or Ubuntu), open ports 22, 80 and 443, and on Windows turn on SSH (section 7).
+2. Download the newest `mesh-full-....tgz` from Google Drive → Mesh Backups.
+3. In the mesh folder on your PC:
+   ```
+   Deploy newadmin@NEW_VM_IP -Restore C:\Users\nabil\Downloads\mesh-full-2026-12-02_0300.tgz
+   ```
+4. **Own domain:** change its DNS A record to the new VM's IP. Everyone's logins, phones and printed login cards keep working, and backups to Drive carry on by themselves.
+   **No domain (sslip.io):** the address changes to the new IP; send everyone the new link and print new login cards.
+
+Tip: use your own domain (e.g. `mesh.synclabscript.dev`) from the start. Then moving servers is invisible to the house.
+
 ## Everyday features
 
 - **Meals today and tomorrow:** the home screen has + and − for your own meals today and tomorrow, an "I'm out tomorrow" button, and how many meals khala cooks today and tomorrow.

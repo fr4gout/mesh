@@ -13,3 +13,5 @@ client/public/favicon.ico
 # deploy: remembered server address
 deploy/.target.json
 *.pem
+vm-backups/
+*.tgz

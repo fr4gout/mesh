@@ -170,7 +170,83 @@ function ThisPc() {
         <p className="muted small" style={{ marginBottom: 10 }}>A full copy of the Google Sheet is saved on this PC every day, in the backups folder. The last 30 are kept.</p>
         {!backups.data ? <Skeleton h={80} /> : backups.data.length ? <div className="list">{backups.data.slice(0, 10).map(b => <div className="line" key={b.file}><span>{b.file}</span><span className="muted num">{Math.round(b.size / 1024)} KB</span></div>)}</div> : <p className="empty">The first backup is made a few seconds after the app starts.</p>}
       </Card>
+      <DriveBackup />
     </div>
+  );
+}
+
+type DriveSt = { url: string; hours: number; keep: number; last: string; lastOk: string; error: string; folder: string; file: string; size: number };
+const ago = (iso: string) => {
+  if (!iso) return 'never';
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+
+/** Full backups to the admin's own Google Drive, through a small Apps Script that runs as them. */
+function DriveBackup() {
+  const toast = useToast();
+  const st = useResource<DriveSt>('/api/drive', 0);
+  const [url, setUrl] = useState('');
+  const [script, setScript] = useState('');
+  const [busy, setBusy] = useState('');
+  const d = st.data;
+  const on = !!d?.url;
+  const copyScript = async () => {
+    try {
+      const r = await api<{ script: string }>('/api/drive/script'); setScript(r.script);
+      await navigator.clipboard?.writeText(r.script); toast('Script copied. Paste it into Apps Script.');
+    } catch { toast('Select the script below and copy it', true); }
+  };
+  const save = async (body: Record<string, unknown>, msg: string) => {
+    setBusy('save');
+    try { await api('/api/drive', 'POST', body); await st.reload(); toast(msg); setUrl(''); }
+    catch (x) { toast((x as Error).message, true); await st.reload(); } finally { setBusy(''); }
+  };
+  const run = async () => {
+    setBusy('run');
+    try { await api('/api/drive/run', 'POST'); await st.reload(); toast('Backup saved to Google Drive'); }
+    catch (x) { toast((x as Error).message, true); await st.reload(); } finally { setBusy(''); }
+  };
+  return (
+    <Card title="Backup to Google Drive" className="span drive-card"
+      aside={<a className="btn ghost sm" href="/api/backup/full" download>Download full backup</a>}>
+      <p className="muted small" style={{ marginBottom: 14 }}>
+        A full backup is everything outside the sheet: logins, history, requests, photos, profile photos, the sheet link and the Google key.
+        It goes to <b>My Drive / Mesh Backups / year / month</b> in your own Google account. If this server dies, set up a new one from the newest file (README: Moving to another server).
+      </p>
+      {!d ? <Skeleton h={120} /> : on ? (
+        <div className="drive-on">
+          <div className={'drive-state' + (d.error ? ' bad' : '')}>
+            <i />
+            <div>
+              <b>{d.error ? 'Last backup failed' : d.lastOk ? 'Backing up to Google Drive' : 'Connected, first backup coming'}</b>
+              <span className="muted small">Last good backup: {ago(d.lastOk)}{d.size ? ` · ${Math.max(1, Math.round(d.size / 1024))} KB` : ''}</span>
+              {d.error && <span className="hint bad">{d.error}</span>}
+            </div>
+          </div>
+          <div className="drive-ctl">
+            <label className="f">Every<Select value={String(d.hours)} onChange={v => save({ hours: Number(v) }, 'Saved')} options={[['6', '6 hours'], ['12', '12 hours'], ['24', 'day'], ['168', 'week']].map(([value, label]) => ({ value, label }))} /></label>
+            <label className="f">Keep<Select value={String(d.keep)} onChange={v => save({ keep: Number(v) }, 'Saved')} options={['7', '14', '30', '60', '90'].map(v => ({ value: v, label: `newest ${v}` }))} /></label>
+          </div>
+          <div className="drive-btns">
+            <button className="btn" onClick={run} disabled={!!busy}>{busy === 'run' ? 'Sending…' : 'Back up now'}</button>
+            {d.folder && <a className="btn ghost" href={d.folder} target="_blank" rel="noreferrer">Open folder in Drive</a>}
+            <ConfirmButton className="btn ghost" onConfirm={() => save({ url: '' }, 'Drive backup turned off')}>Turn off</ConfirmButton>
+          </div>
+        </div>
+      ) : (
+        <ol className="drive-steps">
+          <li><b>1</b><div><span>Copy the Mesh backup script.</span><button className="btn sm" onClick={copyScript}>Copy script</button>
+            {script && <textarea className="drive-code" readOnly value={script} onFocus={e => e.currentTarget.select()} rows={6} />}</div></li>
+          <li><b>2</b><div><span>Open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com</a> with the Google account whose Drive should keep the backups. Delete what is there, paste, press Save.</span></div></li>
+          <li><b>3</b><div><span><b>Deploy → New deployment</b> → type <b>Web app</b>. Execute as <b>Me</b>, Who has access <b>Anyone</b> → Deploy. Allow access when Google asks (Advanced → Go to project).</span></div></li>
+          <li><b>4</b><div><span>Copy the <b>Web app URL</b> and paste it here.</span>
+            <div className="drive-url"><input value={url} onChange={e => setUrl(e.target.value.trim())} placeholder="https://script.google.com/macros/s/…/exec" autoCapitalize="none" spellCheck={false} />
+              <button className="btn" disabled={!url || !!busy} onClick={() => save({ url }, 'Connected to Google Drive')}>{busy === 'save' ? 'Testing…' : 'Save & test'}</button></div>
+            {d.error && <span className="hint bad">{d.error}</span>}</div></li>
+        </ol>
+      )}
+    </Card>
   );
 }
 

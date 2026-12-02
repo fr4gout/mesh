@@ -4,6 +4,9 @@ import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeF
 import { join, extname, resolve, normalize } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+// @ts-ignore plain JS helper shared with the command line
+import { fullBackup } from '../scripts/full-backup.mjs';
 import { makeGoogle } from './google.ts';
 import { makeSheet, monthKey, type Sheet } from './sheet.ts';
 import { openDb, type User, type Role } from './db.ts';
@@ -642,6 +645,134 @@ async function backup(force = false) {
   return name;
 }
 
+// ---------------------------------------------------------------- full backups (local + Google Drive)
+// A full backup = everything outside the sheet: logins, history, photos, profile photos, config, Google key.
+// One is kept on this machine every day (last 7) and, once set up, sent to the admin's own Google Drive
+// through a small Apps Script that runs as them (service accounts have no Drive storage of their own).
+type DriveConf = { url: string; secret: string; hours: number; keep: number; last?: string; lastOk?: string; error?: string; folder?: string; file?: string; size?: number };
+const driveConf = () => db.kvGet<DriveConf>('drive', { url: '', secret: randomBytes(18).toString('base64url'), hours: 24, keep: 30 });
+const saveDrive = (d: DriveConf) => db.kvSet('drive', d);
+const stamp = () => new Date().toLocaleString('sv-SE').slice(0, 16).replace(' ', '_').replace(':', '');
+function makeFull(out: string) { return fullBackup(confPath, out) as string; }
+function localFull() {
+  const dir = join(backupDir, 'full'); mkdirSync(dir, { recursive: true });
+  const day = new Date().toLocaleDateString('sv-SE');
+  if (!readdirSync(dir).some(f => f.includes(day))) makeFull(join(dir, `mesh-full-${day}.tgz`));
+  for (const f of readdirSync(dir).filter(f => f.endsWith('.tgz')).sort().reverse().slice(7)) unlinkSync(join(dir, f));
+}
+let driveBusy = false;
+async function driveBackup(test = false): Promise<DriveConf> {
+  const d = driveConf();
+  if (!d.url) throw new HttpError(400, 'Paste the Apps Script web app link first.');
+  if (driveBusy) throw new HttpError(409, 'A backup is already being sent.');
+  driveBusy = true;
+  const tmp = join(tmpdir(), `mesh-full-${Date.now()}.tgz`);
+  try {
+    let body: Record<string, unknown> = { secret: d.secret, test: true };
+    if (!test) {
+      makeFull(tmp);
+      const buf = readFileSync(tmp);
+      if (buf.length > 45_000_000) throw new Error('The backup is over 45 MB, too big for Apps Script. Remove old photos.');
+      body = { secret: d.secret, name: `mesh-full-${stamp()}.tgz`, made: new Date().toISOString(), keep: d.keep, data: buf.toString('base64') };
+      d.size = buf.length;
+    }
+    d.last = new Date().toISOString();
+    const res = await fetch(d.url, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(body), redirect: 'follow' });
+    const text = await res.text();
+    let j: any; try { j = JSON.parse(text); } catch { throw new Error(res.ok ? 'The link did not answer like the Mesh script. Check it is the web app link (ends in /exec) with access "Anyone".' : `Google answered ${res.status}`); }
+    if (!j.ok) throw new Error(j.error === 'bad secret' ? 'The script has a different secret. Copy the script from here again and redeploy it.' : String(j.error ?? 'failed'));
+    d.folder = j.folder ?? d.folder;
+    if (!test) { d.lastOk = d.last; d.file = j.url; }
+    d.error = '';
+    saveDrive(d);
+    return d;
+  } catch (e) {
+    d.error = e instanceof Error ? e.message : String(e); d.last = new Date().toISOString(); saveDrive(d);
+    throw e instanceof HttpError ? e : new HttpError(502, d.error);
+  } finally {
+    driveBusy = false;
+    try { unlinkSync(tmp); } catch { /* not made */ }
+  }
+}
+async function backupTick() {
+  try { localFull(); } catch (e) { console.error('Local full backup failed:', e instanceof Error ? e.message : e); }
+  const d = driveConf();
+  if (!d.url) return;
+  const due = !d.lastOk || Date.now() - Date.parse(d.lastOk) > d.hours * 3600_000;
+  const retry = !d.last || Date.now() - Date.parse(d.last) > 20 * 60_000; // don't hammer after a failure
+  if (due && retry) driveBackup().then(() => console.log('  Backup sent to Google Drive.')).catch(e => console.error('  Drive backup failed:', e.message));
+}
+setTimeout(backupTick, 60_000);
+setInterval(backupTick, 15 * 60_000);
+
+const pubDrive = (d: DriveConf) => ({ url: d.url, hours: d.hours, keep: d.keep, last: d.last ?? '', lastOk: d.lastOk ?? '', error: d.error ?? '', folder: d.folder ?? '', file: d.file ?? '', size: d.size ?? 0 });
+route('GET', '/api/drive', 'admin', async () => { const d = driveConf(); saveDrive(d); return pubDrive(d); });
+route('GET', '/api/drive/script', 'admin', async () => { const d = driveConf(); saveDrive(d); return { script: driveScript(d.secret) }; });
+route('POST', '/api/drive', 'admin', async ({ body, user }) => {
+  const d = driveConf();
+  if (body.url !== undefined) {
+    const url = s(body.url, 300);
+    if (url && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) fail(400, 'That is not an Apps Script web app link. It looks like https://script.google.com/macros/s/.../exec');
+    d.url = url; d.error = '';
+  }
+  if (body.hours !== undefined) d.hours = Math.min(168, Math.max(1, Number(body.hours) || 24));
+  if (body.keep !== undefined) d.keep = Math.min(365, Math.max(3, Number(body.keep) || 30));
+  saveDrive(d);
+  db.log(who(user), 'changed Google Drive backup settings', d.url ? 'on' : 'off');
+  if (d.url && body.url) await driveBackup(true);
+  return pubDrive(driveConf());
+});
+route('POST', '/api/drive/run', 'admin', async ({ user }) => { const d = await driveBackup(); db.log(who(user), 'sent a backup to Google Drive'); return pubDrive(d); });
+route('GET', '/api/backup/full', 'admin', async ({ res, user }) => {
+  const tmp = join(tmpdir(), `mesh-full-${Date.now()}.tgz`);
+  makeFull(tmp);
+  db.log(who(user), 'downloaded a full backup');
+  res.writeHead(200, { 'content-type': 'application/gzip', 'content-disposition': `attachment; filename="mesh-full-${stamp()}.tgz"`, 'cache-control': 'no-store' });
+  const st = createReadStream(tmp); st.pipe(res); st.on('close', () => { try { unlinkSync(tmp); } catch { /* gone */ } });
+});
+
+function driveScript(secret: string) {
+  return `// Mesh backups -> your Google Drive. Paste all of this into a new Apps Script project.
+// Folder: My Drive / Mesh Backups / <year> / <month>. Keeps the newest backups, deletes older ones.
+const SECRET = '${secret}';
+const ROOT = 'Mesh Backups';
+
+function doPost(e) {
+  const b = JSON.parse(e.postData.contents);
+  if (b.secret !== SECRET) return reply({ ok: false, error: 'bad secret' });
+  const root = folder_(DriveApp.getRootFolder(), ROOT);
+  if (b.test) return reply({ ok: true, folder: root.getUrl() });
+  const made = new Date(b.made), tz = Session.getScriptTimeZone();
+  const month = folder_(folder_(root, Utilities.formatDate(made, tz, 'yyyy')), Utilities.formatDate(made, tz, 'MM MMMM'));
+  const file = month.createFile(Utilities.newBlob(Utilities.base64Decode(b.data), 'application/gzip', b.name));
+  file.setDescription('Mesh full backup: logins, history, photos, config. Restore with: Deploy user@server -Restore <this file>');
+  prune_(root, Number(b.keep) || 30);
+  return reply({ ok: true, url: file.getUrl(), folder: month.getUrl() });
+}
+
+function folder_(parent, name) {
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+function prune_(root, keep) {
+  const all = [];
+  (function walk(f) {
+    const files = f.getFiles();
+    while (files.hasNext()) { const x = files.next(); if (/^mesh-full-/.test(x.getName())) all.push(x); }
+    const subs = f.getFolders();
+    while (subs.hasNext()) walk(subs.next());
+  })(root);
+  all.sort(function (a, b) { return b.getDateCreated() - a.getDateCreated(); });
+  all.slice(keep).forEach(function (x) { x.setTrashed(true); });
+}
+
+function reply(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
+}
+
 // ---------------------------------------------------------------- static files
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.woff': 'font/woff', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
 function serveStatic(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -674,7 +805,7 @@ const server = createServer(async (req, res) => {
     const out = await r!.fn({ req, res, url, user, body });
     if (res.headersSent) return; // event stream
     send(res, 200, out ?? { ok: true });
-    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar|qr|card)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
+    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar|qr|card|drive|backup)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 502;
     if (!(e instanceof HttpError)) console.error(new Date().toISOString(), e);

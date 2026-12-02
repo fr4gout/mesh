@@ -9,12 +9,17 @@
   The first deploy copies your logins, photos, history, Google key and sheet link from this PC.
   Later deploys only update the code. Add -PushData to copy this PC's data over the server's again
   (the server's old data is kept in a dated folder).
+
+  New server from a backup (e.g. the old VM is gone): download the newest mesh-full-....tgz from
+  Google Drive (My Drive / Mesh Backups) and run
+                .\Deploy.bat newuser@NEW_VM_IP -Restore C:\Users\nabil\Downloads\mesh-full-2026-12-02_0300.tgz
 #>
 param(
   [Parameter(Position = 0)] [string]$Server,
   [string]$Key,
   [string]$Domain,
-  [switch]$PushData
+  [switch]$PushData,
+  [string]$Restore
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -32,6 +37,11 @@ if (-not $Server -and $prev) { $Server = $prev.server }
 if (-not $Key -and $prev -and $prev.key) { $Key = $prev.key }
 if (-not $Domain -and $prev -and $prev.domain) { $Domain = $prev.domain }
 if (-not $Server) { Fail "Tell me the server, e.g.  .\Deploy.bat azureuser@20.10.30.40" }
+if ($Restore) {
+  if (-not (Test-Path $Restore)) { Fail "Backup file not found: $Restore" }
+  $Restore = (Resolve-Path $Restore).Path
+  $PushData = $true
+}
 if ($Server -notmatch '@') { Fail "Use user@address, e.g. azureuser@20.10.30.40 (the user name from the Azure portal)" }
 @{ server = $Server; key = $Key; domain = $Domain } | ConvertTo-Json | Set-Content $Saved
 
@@ -51,12 +61,23 @@ $Tmp = Join-Path $env:TEMP "mesh-deploy-$(Get-Random)"
 New-Item -ItemType Directory -Path "$Tmp\app", "$Tmp\upload" | Out-Null
 try {
   Say "Packing the app..."
-  $exclude = @('node_modules', '.git', 'data', 'backups', 'client/dist', 'deploy/.target.json', 'config.json', 'google-key.json', '*-key.json', '*.pem', 'push.bundle')
+  $exclude = @('node_modules', '.git', 'data', 'backups', 'client/dist', 'deploy/.target.json', 'config.json', 'google-key.json', '*-key.json', '*.pem', 'push.bundle', '*.tgz')
   $tarEx = $exclude | ForEach-Object { "--exclude=$_" }
   & tar -cf "$Tmp\app.tar" @tarEx -C $Root .
   if ($LASTEXITCODE -ne 0) { Fail "Packing failed." }
   & tar -xf "$Tmp\app.tar" -C "$Tmp\app"; Remove-Item "$Tmp\app.tar"
 
+  if ($Restore) {
+    Say "Using the backup $(Split-Path $Restore -Leaf)..."
+    & tar -xzf $Restore -C "$Tmp\upload"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$Tmp\upload\config.json")) { Fail "That file is not a Mesh full backup." }
+    if (Test-Path "$Tmp\upload\manifest.json") {
+      $man = Get-Content "$Tmp\upload\manifest.json" -Raw | ConvertFrom-Json
+      Write-Host "  Backup from $($man.made), $($man.users) logins." -ForegroundColor DarkGray
+      # keep your own domain; an old <ip>.sslip.io name belongs to the old VM
+      if (-not $Domain -and $man.domain -and $man.domain -notlike '*.sslip.io') { $Domain = $man.domain; Write-Host "  Domain: $Domain (point its DNS at the new VM)" -ForegroundColor DarkGray }
+    }
+  } else {
   # data from this PC (the server only uses it the first time, or with -PushData)
   if (Test-Path 'config.json') { Copy-Item 'config.json' "$Tmp\upload\config.json" }
   $conf = if (Test-Path 'config.json') { Get-Content 'config.json' -Raw | ConvertFrom-Json } else { $null }
@@ -71,6 +92,7 @@ try {
     foreach ($d in 'photos', 'avatars') { if (Test-Path "$dataDir\$d") { Copy-Item -Recurse "$dataDir\$d" "$Tmp\upload\data\$d" } }
   } else {
     Write-Host "  (No logins on this PC yet: you'll create the admin on the server.)" -ForegroundColor Yellow
+  }
   }
 
   & tar -czf "$Tmp\mesh-bundle.tgz" -C $Tmp app upload
