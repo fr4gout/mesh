@@ -29,31 +29,43 @@ $Bundle = (Resolve-Path $Bundle).Path
 if (-not (Get-Command tar.exe -ErrorAction SilentlyContinue)) { Fail 'tar.exe is missing. Use Windows Server 2019 or newer.' }
 New-Item -ItemType Directory -Force -Path $Base, $Var, "$Var\data", "$Var\backups", $Bin, $Logs | Out-Null
 
-function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+# ---------------------------------------------------------------- Node.js (private copy for Mesh)
+# Mesh gets its own Node in C:\Mesh\runtime so a system-wide Node (used by other apps on this VM) is never touched.
+$NodeDir = "$Base\runtime\node"
 function Node-Ok {
-  $n = Get-Command node.exe -ErrorAction SilentlyContinue
-  if (-not $n) { return $false }
-  $v = (& node.exe -v).TrimStart('v').Split('.')
+  if (-not (Test-Path "$NodeDir\node.exe")) { return $false }
+  $v = (& "$NodeDir\node.exe" -v).TrimStart('v').Split('.')
   return ([int]$v[0] -gt 22) -or ([int]$v[0] -eq 22 -and [int]$v[1] -ge 13)
 }
-
-# ---------------------------------------------------------------- Node.js
-Refresh-Path
 if (-not (Node-Ok)) {
-  Say 'Installing Node.js 22 (first time only)...'
+  Say 'Downloading a private Node.js 22 for Mesh (first time only)...'
   $list = Invoke-RestMethod 'https://nodejs.org/dist/index.json'
   $ver = ($list | Where-Object { $_.version -like 'v22.*' -and $_.lts } | Select-Object -First 1).version
   if (-not $ver) { Fail 'Could not find Node.js 22 to download.' }
-  $msi = "$env:TEMP\node-$ver-x64.msi"
-  Invoke-WebRequest "https://nodejs.org/dist/$ver/node-$ver-x64.msi" -OutFile $msi -UseBasicParsing
-  $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
-  if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Fail "Node.js install failed (code $($p.ExitCode))." }
-  Remove-Item $msi -ErrorAction SilentlyContinue
-  Refresh-Path
-  if (-not (Node-Ok)) { Fail 'Node.js install failed.' }
+  $zip = "$env:TEMP\node-$ver-win-x64.zip"; $ex = "$env:TEMP\node-$ver-x"
+  Invoke-WebRequest "https://nodejs.org/dist/$ver/node-$ver-win-x64.zip" -OutFile $zip -UseBasicParsing
+  if (Test-Path $ex) { Remove-Item -Recurse -Force $ex }
+  Expand-Archive $zip -DestinationPath $ex -Force
+  if (Test-Path $NodeDir) { Remove-Item -Recurse -Force $NodeDir }
+  New-Item -ItemType Directory -Force -Path (Split-Path $NodeDir) | Out-Null
+  Move-Item (Get-ChildItem $ex -Directory | Select-Object -First 1).FullName $NodeDir
+  Remove-Item -Recurse -Force $zip, $ex -ErrorAction SilentlyContinue
+  if (-not (Node-Ok)) { Fail 'Node.js download failed.' }
 }
-$NodeExe = (Get-Command node.exe).Source
-$NpmCmd = Join-Path (Split-Path $NodeExe) 'npm.cmd'
+$NodeExe = "$NodeDir\node.exe"
+$NpmCmd = "$NodeDir\npm.cmd"
+$env:Path = "$NodeDir;" + $env:Path   # only for this setup run (npm scripts call "node")
+
+# ---------------------------------------------------------------- port (other apps on this VM may use 8080)
+$Port = 0
+if (Test-Path $Conf) { try { $Port = [int]((Get-Content $Conf -Raw | ConvertFrom-Json).port) } catch {} }
+$mine = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like "$Base\*" } | ForEach-Object { $_.ProcessId }
+$busy = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $mine -notcontains $_.OwningProcess } | ForEach-Object { $_.LocalPort }
+if (-not $Port -or ($busy -contains $Port)) {
+  $Port = (8080..8099 | Where-Object { $busy -notcontains $_ } | Select-Object -First 1)
+  if (-not $Port) { Fail 'No free port between 8080 and 8099.' }
+}
+Write-Host "  Mesh will listen on 127.0.0.1:$Port (inside the VM only)."
 
 # ---------------------------------------------------------------- Caddy (HTTPS)
 if (-not (Test-Path "$Bin\caddy.exe")) {
@@ -98,7 +110,8 @@ Pop-Location
 # ---------------------------------------------------------------- stop the old app
 Say 'Stopping the old version...'
 Stop-ScheduledTask -TaskName 'Mesh' -ErrorAction SilentlyContinue
-Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server/index.ts*' -or $_.CommandLine -like '*server\index.ts*' } |
+# only Mesh's own node (it runs from C:\Mesh\runtime); other node apps on this VM are left alone
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like "$Base\*" } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 2
 
@@ -108,17 +121,17 @@ $fromPc = "$Conf.from-pc"
 if ((-not (Test-Path $Conf)) -or $PushData) { if (Test-Path "$Up\config.json") { Copy-Item "$Up\config.json" $fromPc -Force } }
 if (-not (Test-Path $Conf)) { Set-Content $Conf '{}' }
 $merge = @'
-const fs = require("fs"), [conf, url, v] = process.argv.slice(2);
+const fs = require("fs"), [conf, url, v, port] = process.argv.slice(2);
 const cur = JSON.parse(fs.readFileSync(conf, "utf8").replace(/^\uFEFF/, "") || "{}");
 let pc = {}; try { pc = JSON.parse(fs.readFileSync(conf + ".from-pc", "utf8").replace(/^\uFEFF/, "")); } catch {}
 const out = { backupDays: 30, ...cur, ...(pc.sheetId ? { sheetId: pc.sheetId } : {}), ...(pc.backupDays ? { backupDays: pc.backupDays } : {}),
-  port: 8080, host: "127.0.0.1", trustProxy: true, publicUrl: url,
+  port: Number(port), host: "127.0.0.1", trustProxy: true, publicUrl: url,
   dataDir: v + "\\data", keyFile: v + "\\google-key.json", backupDir: v + "\\backups" };
 if (!out.sheetId) out.sheetId = "";
 fs.writeFileSync(conf, JSON.stringify(out, null, 2));
 '@
 $mergeJs = "$env:TEMP\mesh-merge.js"; Set-Content $mergeJs $merge -Encoding ASCII
-& $NodeExe $mergeJs $Conf $Url $Var
+& $NodeExe $mergeJs $Conf $Url $Var $Port
 if ($LASTEXITCODE -ne 0) { Fail 'Could not write the config.' }
 Remove-Item $mergeJs, $fromPc -ErrorAction SilentlyContinue
 
@@ -176,7 +189,7 @@ $Domain {
 	request_body {
 		max_size 20MB
 	}
-	reverse_proxy 127.0.0.1:8080 {
+	reverse_proxy 127.0.0.1:$Port {
 		flush_interval -1
 	}
 	header {
@@ -224,7 +237,7 @@ foreach ($port in 80, 443) {
 Say 'Starting...'
 $ok = $false; $status = $null
 for ($i = 0; $i -lt 30; $i++) {
-  try { $status = Invoke-RestMethod -TimeoutSec 2 'http://127.0.0.1:8080/api/status'; $ok = $true; break } catch { Start-Sleep -Seconds 1 }
+  try { $status = Invoke-RestMethod -TimeoutSec 2 "http://127.0.0.1:$Port/api/status"; $ok = $true; break } catch { Start-Sleep -Seconds 1 }
 }
 if (-not $ok) { if (Test-Path "$Logs\mesh.log") { Get-Content "$Logs\mesh.log" -Tail 30 }; Fail 'Mesh did not start. The log is above.' }
 if (Test-Path "$App.old") { Remove-Item -Recurse -Force "$App.old" -ErrorAction SilentlyContinue }

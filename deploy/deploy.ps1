@@ -50,10 +50,10 @@ $sshArgs = @('-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterva
 if ($Key) { if (-not (Test-Path $Key)) { Fail "Key file not found: $Key" }; $sshArgs += @('-i', $Key) }
 
 Say "Checking the connection to $Server..."
-# Windows servers answer "Windows_NT" here; Linux prints the text unchanged.
-$os = (& ssh @sshArgs -o BatchMode=no -o ConnectTimeout=15 $Server 'echo %OS%') | Select-Object -Last 1
+# Windows prints "Windows_NT" here (cmd fills %OS%, PowerShell fills $env:OS); Linux prints neither.
+$os = (& ssh @sshArgs -o BatchMode=no -o ConnectTimeout=15 $Server 'echo %OS% $env:OS') -join ' ' 
 if ($LASTEXITCODE -ne 0) { Fail "Can't log in to $Server. Check the address, user name and key (-Key path\to\key.pem), that port 22 is open in Azure, and (Windows VM) that OpenSSH Server is on: see README, Hosting online." }
-$IsWin = "$os".Trim() -eq 'Windows_NT'
+$IsWin = "$os" -match 'Windows_NT'
 if ($IsWin) { Write-Host '  Windows server.' } else { Write-Host '  Linux server.' }
 
 # ---------------------------------------------------------------- pack

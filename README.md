@@ -154,7 +154,7 @@ Deploy -Domain mesh.synclabscript.dev
 
 After moving online: print the **login cards** again (Admin → Login cards), since they now point at the online address. Stop the copy on your PC so both don't run at once; the server is now the one in charge.
 
-On a **Windows** VM: everything is in `C:\Mesh` (data in `C:\Mesh\var`, log in `C:\Mesh\logs\mesh.log`). Mesh runs as the startup task "Mesh" and HTTPS as the service "Mesh HTTPS (Caddy)"; both start with the VM and restart themselves. Restart Mesh: `Stop-ScheduledTask Mesh; Start-ScheduledTask Mesh`.
+On a **Windows** VM: everything is in `C:\Mesh` (data in `C:\Mesh\var`, log in `C:\Mesh\logs\mesh.log`). Mesh uses its own private Node in `C:\Mesh\runtime` and the first free port from 8080 to 8099, so other apps on the VM (a website, a Discord bot) are not touched. Mesh runs as the startup task "Mesh" and HTTPS as the service "Mesh HTTPS (Caddy)"; both start with the VM and restart themselves. Restart Mesh: `Stop-ScheduledTask Mesh; Start-ScheduledTask Mesh`.
 
 On an **Ubuntu** VM: logs `sudo journalctl -u mesh -f`, restart `sudo systemctl restart mesh`. Data lives in `/var/lib/mesh`, the code in `/opt/mesh/app`.
 
