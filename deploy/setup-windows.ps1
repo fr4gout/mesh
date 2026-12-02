@@ -18,6 +18,12 @@ $ProgressPreference = 'SilentlyContinue'
 
 $Base = 'C:\Mesh'; $App = "$Base\app"; $Var = "$Base\var"; $Bin = "$Base\bin"; $Logs = "$Base\logs"
 $Conf = "$Var\config.json"
+# Windows PowerShell 5.1 turns anything a program prints on stderr (even a warning) into a fatal
+# error while ErrorActionPreference is Stop. Run programs through this; check $LASTEXITCODE instead.
+function Run-Native([scriptblock]$Block) {
+  $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { & $Block } finally { $ErrorActionPreference = $old }
+}
 function Say($t)  { Write-Host "`n  > $t" -ForegroundColor Green }
 function Warn($t) { Write-Host "`n  ! $t" -ForegroundColor Yellow }
 function Fail($t) { Write-Host "`n  x $t`n" -ForegroundColor Red; exit 1 }
@@ -34,7 +40,7 @@ New-Item -ItemType Directory -Force -Path $Base, $Var, "$Var\data", "$Var\backup
 $NodeDir = "$Base\runtime\node"
 function Node-Ok {
   if (-not (Test-Path "$NodeDir\node.exe")) { return $false }
-  $v = (& "$NodeDir\node.exe" -v).TrimStart('v').Split('.')
+  $v = (Run-Native { & "$NodeDir\node.exe" -v }).TrimStart('v').Split('.')
   return ([int]$v[0] -gt 22) -or ([int]$v[0] -eq 22 -and [int]$v[1] -ge 13)
 }
 if (-not (Node-Ok)) {
@@ -89,20 +95,20 @@ $Url = "https://$Domain"
 Say 'Unpacking the app...'
 $Stage = Join-Path $env:TEMP "mesh-stage-$(Get-Random)"
 New-Item -ItemType Directory -Path $Stage | Out-Null
-& tar.exe -xzf $Bundle -C $Stage
+Run-Native { & tar.exe -xzf $Bundle -C $Stage }
 if ($LASTEXITCODE -ne 0) { Fail 'Could not unpack the bundle.' }
 if (Test-Path "$App.new") { Remove-Item -Recurse -Force "$App.new" }
 Move-Item "$Stage\app" "$App.new"
 if ((Test-Path "$App\node_modules") -and -not (Test-Path "$App.new\node_modules")) {
-  & robocopy.exe "$App\node_modules" "$App.new\node_modules" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+  Run-Native { & robocopy.exe "$App\node_modules" "$App.new\node_modules" /E /NFL /NDL /NJH /NJS /NP | Out-Null }
 }
 Say 'Installing packages and building (1-3 minutes)...'
 Push-Location "$App.new"
 try {
   $verb = 'install'; if (Test-Path 'package-lock.json') { $verb = 'ci' }
-  & $NpmCmd $verb --no-audit --no-fund --loglevel=error
+  Run-Native { & $NpmCmd $verb --no-audit --no-fund --loglevel=error }
   if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
-  & $NpmCmd run build --silent
+  Run-Native { & $NpmCmd run build --silent }
   if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 } catch { Pop-Location; Fail "Build failed ($_). The running app was not changed." }
 Pop-Location
@@ -131,7 +137,7 @@ if (!out.sheetId) out.sheetId = "";
 fs.writeFileSync(conf, JSON.stringify(out, null, 2));
 '@
 $mergeJs = "$env:TEMP\mesh-merge.js"; Set-Content $mergeJs $merge -Encoding ASCII
-& $NodeExe $mergeJs $Conf $Url $Var $Port
+Run-Native { & $NodeExe $mergeJs $Conf $Url $Var $Port }
 if ($LASTEXITCODE -ne 0) { Fail 'Could not write the config.' }
 Remove-Item $mergeJs, $fromPc -ErrorAction SilentlyContinue
 
@@ -148,7 +154,7 @@ if ((Test-Path "$Up\data") -and ((-not (Test-Path "$Var\data\ledger.db")) -or $P
   Say 'Logins, photos and history copied from the PC.'
 }
 # only SYSTEM and Administrators may read the secrets
-& icacls.exe $Var /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' /T /Q | Out-Null
+Run-Native { & icacls.exe $Var /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' /T /Q | Out-Null }
 
 # ---------------------------------------------------------------- swap in the new code
 if (Test-Path "$App.old") { Remove-Item -Recurse -Force "$App.old" }
@@ -207,14 +213,14 @@ $caddyCmd = "$Bin\caddy.exe run --config $Base\Caddyfile"
 $useTask = [bool](Get-ScheduledTask -TaskName 'MeshCaddy' -ErrorAction SilentlyContinue)
 if (-not $useTask) {
   if (-not (Get-Service MeshCaddy -ErrorAction SilentlyContinue)) {
-    & sc.exe create MeshCaddy start= auto binPath= $caddyCmd DisplayName= 'Mesh HTTPS (Caddy)' | Out-Null
-    & sc.exe failure MeshCaddy reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null
+    Run-Native { & sc.exe create MeshCaddy start= auto binPath= $caddyCmd DisplayName= 'Mesh HTTPS (Caddy)' | Out-Null }
+    Run-Native { & sc.exe failure MeshCaddy reset= 86400 actions= restart/5000/restart/5000/restart/5000 | Out-Null }
   }
   try { Restart-Service MeshCaddy -ErrorAction Stop } catch { try { Start-Service MeshCaddy -ErrorAction Stop } catch {} }
   Start-Sleep -Seconds 4
   if ((Get-Service MeshCaddy -ErrorAction SilentlyContinue).Status -ne 'Running') {
     Warn 'Caddy would not run as a service here; using a startup task instead.'
-    & sc.exe delete MeshCaddy | Out-Null
+    Run-Native { & sc.exe delete MeshCaddy | Out-Null }
     $useTask = $true
   }
 }

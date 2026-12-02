@@ -29,6 +29,12 @@ $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 $Saved = Join-Path $PSScriptRoot '.target.json'
 
+# Windows PowerShell 5.1 turns anything a program prints on stderr (even a warning) into a fatal
+# error while ErrorActionPreference is Stop. Run programs through this; check $LASTEXITCODE instead.
+function Run-Native([scriptblock]$Block) {
+  $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { & $Block } finally { $ErrorActionPreference = $old }
+}
 function Say($t)  { Write-Host "`n  > $t" -ForegroundColor Green }
 function Fail($t) { Write-Host "`n  x $t`n" -ForegroundColor Red; exit 1 }
 
@@ -62,7 +68,7 @@ $IsWin = $true
 if (-not $Here) {
 Say "Checking the connection to $Server..."
 # Windows prints "Windows_NT" here (cmd fills %OS%, PowerShell fills $env:OS); Linux prints neither.
-$os = (& ssh @sshArgs -o BatchMode=no -o ConnectTimeout=15 $Server 'echo %OS% $env:OS') -join ' ' 
+$os = (Run-Native { & ssh @sshArgs -o BatchMode=no -o ConnectTimeout=15 $Server 'echo %OS% $env:OS' }) -join ' '
 if ($LASTEXITCODE -ne 0) { Fail "Can't log in to $Server. Check the address, user name and key (-Key path\to\key.pem), that port 22 is open in Azure, and (Windows VM) that OpenSSH Server is on: see README, Hosting online." }
 $IsWin = "$os" -match 'Windows_NT'
 if ($IsWin) { Write-Host '  Windows server.' } else { Write-Host '  Linux server.' }
@@ -75,13 +81,13 @@ try {
   Say "Packing the app..."
   $exclude = @('node_modules', '.git', 'data', 'backups', 'client/dist', 'deploy/.target.json', 'config.json', 'google-key.json', '*-key.json', '*.pem', 'push.bundle', '*.tgz')
   $tarEx = $exclude | ForEach-Object { "--exclude=$_" }
-  & tar -cf "$Tmp\app.tar" @tarEx -C $Root .
+  Run-Native { & tar -cf "$Tmp\app.tar" @tarEx -C $Root . }
   if ($LASTEXITCODE -ne 0) { Fail "Packing failed." }
-  & tar -xf "$Tmp\app.tar" -C "$Tmp\app"; Remove-Item "$Tmp\app.tar"
+  Run-Native { & tar -xf "$Tmp\app.tar" -C "$Tmp\app" }; Remove-Item "$Tmp\app.tar"
 
   if ($Restore) {
     Say "Using the backup $(Split-Path $Restore -Leaf)..."
-    & tar -xzf $Restore -C "$Tmp\upload"
+    Run-Native { & tar -xzf $Restore -C "$Tmp\upload" }
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$Tmp\upload\config.json")) { Fail "That file is not a Mesh full backup." }
     if (Test-Path "$Tmp\upload\manifest.json") {
       $man = Get-Content "$Tmp\upload\manifest.json" -Raw | ConvertFrom-Json
@@ -100,7 +106,11 @@ try {
     New-Item -ItemType Directory -Path "$Tmp\upload\data" | Out-Null
     # a clean copy even while Mesh is running on this PC
     $snap = $false
-    if (Get-Command node -ErrorAction SilentlyContinue) { & node scripts/snapshot-db.mjs "$dataDir\ledger.db" "$Tmp\upload\data\ledger.db" 2>$null; $snap = ($LASTEXITCODE -eq 0) }
+    if (Get-Command node -ErrorAction SilentlyContinue) {
+      # needs Node 22.5+ (node:sqlite); older Node just falls back to a plain copy below
+      Run-Native { & node scripts/snapshot-db.mjs "$dataDir\ledger.db" "$Tmp\upload\data\ledger.db" 2>&1 | Out-Null }
+      $snap = ($LASTEXITCODE -eq 0) -and (Test-Path "$Tmp\upload\data\ledger.db")
+    }
     if (-not $snap) {
       # no suitable Node here: copy the database files as they are (close Mesh where they came from first)
       foreach ($f in 'ledger.db', 'ledger.db-wal', 'ledger.db-shm') { if (Test-Path "$dataDir\$f") { Copy-Item "$dataDir\$f" "$Tmp\upload\data\$f" -Force } }
@@ -111,7 +121,7 @@ try {
   }
   }
 
-  & tar -czf "$Tmp\mesh-bundle.tgz" -C $Tmp app upload
+  Run-Native { & tar -czf "$Tmp\mesh-bundle.tgz" -C $Tmp app upload }
   $mb = [math]::Round((Get-Item "$Tmp\mesh-bundle.tgz").Length / 1MB, 1)
 
   if ($Here) {
@@ -119,12 +129,12 @@ try {
     $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'setup-windows.ps1'), '-Bundle', "$Tmp\mesh-bundle.tgz")
     if ($Domain) { $args2 += @('-Domain', $Domain) }
     if ($PushData) { $args2 += '-PushData' }
-    & powershell.exe @args2
+    Run-Native { & powershell.exe @args2 }
   } else {
   Say "Uploading ($mb MB)..."
   if ($IsWin) {
     # lands in the admin user's home folder on the VM
-    & scp @sshArgs -q "$Tmp\mesh-bundle.tgz" "deploy/setup-windows.ps1" "${Server}:"
+    Run-Native { & scp @sshArgs -q "$Tmp\mesh-bundle.tgz" "deploy/setup-windows.ps1" "${Server}:" }
     if ($LASTEXITCODE -ne 0) { Fail "Upload failed." }
     Say "Setting up the server..."
     $flags = '-Bundle mesh-bundle.tgz'
@@ -133,15 +143,15 @@ try {
     # sent encoded so no quotes have to survive ssh and cmd.exe
     $remote = "Set-Location `$HOME; & .\setup-windows.ps1 $flags; `$c = `$LASTEXITCODE; Remove-Item mesh-bundle.tgz, setup-windows.ps1 -ErrorAction SilentlyContinue; exit `$c"
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remote))
-    & ssh @sshArgs $Server "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc"
+    Run-Native { & ssh @sshArgs $Server "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc" }
   } else {
-    & scp @sshArgs -q "$Tmp\mesh-bundle.tgz" "deploy/setup.sh" "${Server}:/tmp/"
+    Run-Native { & scp @sshArgs -q "$Tmp\mesh-bundle.tgz" "deploy/setup.sh" "${Server}:/tmp/" }
     if ($LASTEXITCODE -ne 0) { Fail "Upload failed." }
     Say "Setting up the server..."
     $flags = '--bundle /tmp/mesh-bundle.tgz'
     if ($Domain) { $flags += " --domain $Domain" }
     if ($PushData) { $flags += ' --push-data' }
-    & ssh @sshArgs -t $Server "sed -i 's/\r$//' /tmp/setup.sh && sudo bash /tmp/setup.sh $flags; s=`$?; rm -f /tmp/mesh-bundle.tgz /tmp/setup.sh; exit `$s"
+    Run-Native { & ssh @sshArgs -t $Server "sed -i 's/\r$//' /tmp/setup.sh && sudo bash /tmp/setup.sh $flags; s=`$?; rm -f /tmp/mesh-bundle.tgz /tmp/setup.sh; exit `$s" }
   }
   }
   if ($LASTEXITCODE -ne 0) { Fail "Server setup failed (see above)." }
