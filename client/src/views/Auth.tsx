@@ -1,30 +1,79 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type PointerEvent as RPointerEvent, type ReactNode, type ChangeEvent } from 'react';
 import { api, fileToSquare, useResource } from '../lib.ts';
 import { Avatar, Count, Logo, Skeleton, setAvatars, useAvatar, useToast } from '../ui.tsx';
 import { useApp } from '../App.tsx';
 import { APP, HOUSE } from '../brand.ts';
+import { QrIcon, QrLogin } from './QrLogin.tsx';
+import { MeshField } from './MeshField.tsx';
 
 function Shell({ children }: { children: ReactNode }) {
-  return <div className="auth"><div className="card view"><Logo size={56} />{children}</div></div>;
+  return <div className="auth login-bg"><MeshField /><div className="card view login-card">{children}</div></div>;
+}
+
+function Wordmark({ text }: { text: string }) {
+  return <h1 className="login-word" aria-label={text}>{[...text].map((ch, i) => <span key={i} style={{ '--i': i } as CSSProperties} aria-hidden="true">{ch}</span>)}</h1>;
 }
 
 export function Login({ onDone }: { onDone: () => void }) {
-  const [u, setU] = useState(''); const [p, setP] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [show, setShow] = useState(false);
+  const [u, setU] = useState(''); const [p, setP] = useState(''); const [show, setShow] = useState(false);
+  const [err, setErr] = useState(() => { try { const m = sessionStorage.getItem('mesh.qr') ?? ''; sessionStorage.removeItem('mesh.qr'); return m; } catch { return ''; } });
+  const [busy, setBusy] = useState(false); const [shake, setShake] = useState(0); const [ok, setOk] = useState(false);
+  const card = useRef<HTMLFormElement>(null);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true); setErr('');
-    try { await api('/api/login', 'POST', { username: u, password: p }); onDone(); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+    try { await api('/api/login', 'POST', { username: u, password: p }); setOk(true); setTimeout(onDone, 650); }
+    catch (x) { setErr((x as Error).message); setShake(n => n + 1); setBusy(false); }
   };
+  // the card tilts a little toward the pointer
+  const tilt = (e: RPointerEvent) => {
+    const el = card.current; if (!el || e.pointerType !== 'mouse') return;
+    const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+    el.style.setProperty('--rx', `${(-y * 5).toFixed(2)}deg`); el.style.setProperty('--ry', `${(x * 6).toFixed(2)}deg`);
+    el.style.setProperty('--mx', `${((x + 0.5) * 100).toFixed(1)}%`); el.style.setProperty('--my', `${((y + 0.5) * 100).toFixed(1)}%`);
+  };
+  const untilt = () => { const el = card.current; if (el) { el.style.setProperty('--rx', '0deg'); el.style.setProperty('--ry', '0deg'); } };
+  const now = new Date();
   return (
-    <Shell>
-      <h1>{APP}</h1>
-      <p className="muted" style={{ marginBottom: 20 }}>{HOUSE}'s meals, bazar and bills. Log in with the name your admin gave you.</p>
-      <form className="form" onSubmit={submit}>
-        <label className="f">Username<input id="login-user" autoComplete="username" autoCapitalize="none" value={u} onChange={e => setU(e.target.value)} required /></label>
-        <label className="f">Password<span className="pw"><input id="login-pass" type={show ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={p} onChange={e => setP(e.target.value)} required /><button type="button" className="pw-eye" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'}>{show ? 'Hide' : 'Show'}</button></span></label>
-        <div className="hint bad" role="alert">{err}</div>
-        <button className="btn" disabled={busy}>{busy ? 'Opening…' : 'Log in'}</button>
-      </form>
-    </Shell>
+    <div className={'login' + (ok ? ' in' : '')}>
+      <MeshField />
+      <div className="login-glow" aria-hidden="true" />
+      <div className="login-wrap">
+        <aside className="login-brand">
+          <span className="login-tag"><i />{HOUSE} · Dhaka</span>
+          <Wordmark text={APP} />
+          <p className="login-lead">Meals, bazar and bills for the whole house, live from the sheet.</p>
+          <ul className="login-facts">
+            <li style={{ '--i': 0 } as CSSProperties}><b>{now.toLocaleDateString('en-GB', { weekday: 'long' })}</b><span>{now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</span></li>
+            <li style={{ '--i': 1 } as CSSProperties}><b>Live</b><span>Synced with Google Sheets</span></li>
+            <li style={{ '--i': 2 } as CSSProperties}><b>QR</b><span>Scan from a logged-in PC</span></li>
+          </ul>
+        </aside>
+        <div className="login-side" onPointerMove={tilt} onPointerLeave={untilt}>
+          <form ref={card} key={shake} className={'login-card' + (shake ? ' shake' : '') + (ok ? ' ok' : '')} onSubmit={submit}>
+            <span className="login-border" aria-hidden="true" />
+            <span className="login-sheen" aria-hidden="true" />
+            <div className="login-top"><Logo size={48} /><div><h2>Welcome back</h2><p className="muted small">Log in with the name your admin gave you.</p></div></div>
+            <label className={'fl' + (u ? ' has' : '')}>
+              <input id="login-user" autoComplete="username" autoCapitalize="none" value={u} onChange={e => setU(e.target.value)} required placeholder=" " />
+              <span>Username</span><i className="fl-line" />
+            </label>
+            <label className={'fl' + (p ? ' has' : '')}>
+              <input id="login-pass" type={show ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={p} onChange={e => setP(e.target.value)} required placeholder=" " />
+              <span>Password</span><i className="fl-line" />
+              <button type="button" className="fl-eye" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'}>{show ? 'Hide' : 'Show'}</button>
+            </label>
+            <div className="login-err" role="alert" aria-live="assertive">{err && <span key={err}>{err}</span>}</div>
+            <button className="login-go" disabled={busy}>
+              <span className="login-go-t">{ok ? 'Opening' : busy ? 'Checking…' : 'Log in'}</span>
+              <svg viewBox="0 0 24 24" className="login-go-a" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              <span className="login-go-shine" aria-hidden="true" />
+            </button>
+            <p className="login-hint muted small">On a phone? Ask anyone logged in on the PC to open <b>My account → Show QR code</b> and scan it.</p>
+          </form>
+        </div>
+      </div>
+      <div className="login-out" aria-hidden="true" />
+    </div>
   );
 }
 
@@ -76,6 +125,7 @@ export function Account({ onLogout, forced, onChanged }: { onLogout: () => void;
       <div className="acct-grid">
         <div className="acct-col">
           <PasswordCard forced={forced} onChanged={onChanged} />
+          <PhoneCard />
           <section className="card acct-card acct-device" style={{ '--i': 2 } as CSSProperties}>
             <div className="acct-card-h"><span className="acct-ic">{I.phone}</span><div><h2>This device</h2><p className="muted small">Logged in for 60 days</p></div></div>
             <p className="muted">On a phone, use “Add to Home Screen” from the browser menu to open {APP} like an app.</p>
@@ -85,6 +135,18 @@ export function Account({ onLogout, forced, onChanged }: { onLogout: () => void;
         <Changes />
       </div>
     </div>
+  );
+}
+
+function PhoneCard() {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="card acct-card acct-phone" style={{ '--i': 1.5 } as CSSProperties}>
+      <div className="acct-card-h"><span className="acct-ic">{QrIcon}</span><div><h2>Log in on your phone</h2><p className="muted small">Scan a code, no typing</p></div></div>
+      <div className="acct-phone-art" aria-hidden="true"><span className="p-phone"><i /></span><span className="p-beam" /><span className="p-qr">{QrIcon}</span></div>
+      <button className="btn acct-out" onClick={() => setOpen(true)}>{QrIcon}Show QR code</button>
+      <QrLogin open={open} onClose={() => setOpen(false)} />
+    </section>
   );
 }
 
@@ -254,9 +316,9 @@ function Changes() {
                   const k = kindOf(c.action), mineRow = isMe(c.who);
                   return (
                     <li key={g.day + i} className={'k-' + k + (mineRow ? ' me' : '')} style={{ '--i': Math.min(n++, 14) } as CSSProperties}>
-                      <span className="acct-node" aria-hidden="true">{KIND_ICON[k]}</span>
+                      <span className="acct-node" aria-hidden="true"><Avatar name={c.who} size="sm" /><span className="acct-kind">{KIND_ICON[k]}</span></span>
                       <div className="acct-ev">
-                        <div className="acct-ev-t"><Avatar name={c.who} size="sm" /><span><b>{mineRow ? 'You' : c.who}</b> {c.action}</span><time>{c.at.slice(11, 16)}</time></div>
+                        <div className="acct-ev-t"><span className="acct-ev-x"><b>{mineRow ? 'You' : c.who}</b> {c.action}</span><time>{c.at.slice(11, 16)}</time></div>
                         {c.detail && <div className="acct-ev-d"><Detail text={c.detail} /></div>}
                       </div>
                     </li>

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFileSync, existsSync, statSync, createReadStream, mkdirSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { join, extname, resolve, normalize } from 'node:path';
 import { networkInterfaces } from 'node:os';
+import { randomBytes } from 'node:crypto';
 import { makeGoogle } from './google.ts';
 import { makeSheet, monthKey, type Sheet } from './sheet.ts';
 import { openDb, type User, type Role } from './db.ts';
@@ -422,6 +423,37 @@ route('GET', '/api/avatar/:name', 'user', async ({ url, res }) => {
   res.writeHead(200, { 'content-type': TYPES[extname(f)] ?? 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable' });
   createReadStream(f).pipe(res);
 });
+// QR login: a logged-in PC shows a one-time code; the phone scans it and is logged in.
+const qrCodes = new Map<string, { userId: number; by: string; exp: number; used: boolean }>();
+const QR_LIFE = 120_000;
+route('POST', '/api/qr', 'user', async ({ body, user, req }) => {
+  let target = user!;
+  if (body.userId && Number(body.userId) !== user!.id) {
+    if (user!.role !== 'admin') fail(403, 'Only admins can make a code for someone else');
+    target = db.user(Number(body.userId)) ?? fail(404, 'No such login');
+  }
+  for (const [k, q] of qrCodes) if (q.exp < Date.now() - 600_000) qrCodes.delete(k);
+  const t = randomBytes(18).toString('base64url');
+  qrCodes.set(t, { userId: target.id, by: user!.display, exp: Date.now() + QR_LIFE, used: false });
+  const host = String(req.headers.host ?? '');
+  const local = !host || /^(localhost|127\.|\[::1\])/.test(host);
+  const base = local ? (lanAddresses()[0] ?? `http://${host}`) : `http://${host}`;
+  return { token: t, url: `${base}/#qr=${t}`, seconds: QR_LIFE / 1000, who: target.display };
+});
+route('GET', '/api/qr/:t', 'user', async ({ url }) => {
+  const q = qrCodes.get(url.pathname.split('/').pop() ?? '');
+  return { used: !!q?.used, expired: !q || (!q.used && q.exp < Date.now()) };
+});
+route('POST', '/api/qr-claim', 'none', async ({ body, res }) => {
+  const q = qrCodes.get(s(body.t, 64));
+  if (!q || q.used || q.exp < Date.now()) fail(410, 'This QR code has expired. Make a new one on the PC.');
+  const u = db.user(q!.userId) ?? fail(404, 'That login no longer exists');
+  q!.used = true;
+  const token = db.newSession(u!.id);
+  res.setHeader('set-cookie', `nhl=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${60 * 86400}`);
+  db.log(u!.display, 'logged in on a phone with a QR code', q!.by !== u!.display ? `code from ${q!.by}` : '');
+  return { me: pub(u!) };
+});
 route('POST', '/api/claims', 'user', async ({ body, user }) => {
   const title = s(body.title, 40); await guardMonth(user!, title);
   if (!user!.member) fail(400, 'Your login is not linked to a name in the sheet yet');
@@ -596,7 +628,7 @@ const server = createServer(async (req, res) => {
     const out = await r!.fn({ req, res, url, user, body });
     if (res.headersSent) return; // event stream
     send(res, 200, out ?? { ok: true });
-    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
+    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar|qr)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 502;
     if (!(e instanceof HttpError)) console.error(new Date().toISOString(), e);

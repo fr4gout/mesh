@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useCountUp, nf, tk } from './lib.ts';
 
 // ---------------------------------------------------------------- icons (one stroke style)
@@ -61,7 +62,7 @@ export function MeshBg({ className = 'watermark' }: { className?: string }) {
   );
 }
 
-const HUES = ['light-dark(#1A1A1A, #EDEDED)', 'light-dark(#3D3D3D, #CFCFCF)', 'light-dark(#5C5C5C, #B0B0B0)', 'light-dark(#7A7A7A, #929292)', 'light-dark(#2B2B2B, #DEDEDE)', 'light-dark(#4D4D4D, #BFBFBF)', 'light-dark(#6B6B6B, #A1A1A1)', 'light-dark(#888888, #828282)'];
+const HUES = Array.from({ length: 8 }, (_, i) => `var(--hue-${i})`); // colours live in styles.css
 // Profile photos: name (lowercase) → version. App sets it from /api/boot; every Avatar follows it.
 let avatarVersions: Record<string, number> = {};
 const avatarSubs = new Set<() => void>();
@@ -167,17 +168,24 @@ export function Select({ id, value, onChange, options, disabled, ariaLabel, clas
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const cur = opts.find(o => o.value === value);
+  const [sheet, setSheet] = useState(false);
   useEffect(() => {
     if (!open) return;
-    const close = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const close = (e: Event) => { const t = e.target as Node; if (!box.current?.contains(t) && !list.current?.contains(t) && !(t as Element).closest?.('.sel-backdrop')) setOpen(false); };
+    // phones resize while scrolling (address bar), so only a real width change closes it
+    let w = window.innerWidth;
+    const resize = () => { if (Math.abs(window.innerWidth - w) > 40) setOpen(false); w = window.innerWidth; };
     document.addEventListener('pointerdown', close);
-    window.addEventListener('resize', close);
-    return () => { document.removeEventListener('pointerdown', close); window.removeEventListener('resize', close); };
-  }, [open]);
-  useEffect(() => { if (open) (list.current?.children[hi] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' }); }, [hi, open]);
+    window.addEventListener('resize', resize);
+    let prev = '';
+    if (sheet) { prev = document.body.style.overflow; document.body.style.overflow = 'hidden'; }
+    return () => { document.removeEventListener('pointerdown', close); window.removeEventListener('resize', resize); if (sheet) document.body.style.overflow = prev; };
+  }, [open, sheet]);
+  useEffect(() => { if (open) (list.current?.querySelectorAll('[role=option]')[hi] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' }); }, [hi, open]);
   const show = () => {
     const r = box.current?.getBoundingClientRect();
     setUp(!!r && window.innerHeight - r.bottom < 280 && r.top > 300);
+    setSheet(window.matchMedia('(max-width: 640px), (pointer: coarse) and (max-width: 900px)').matches);
     setHi(Math.max(0, opts.findIndex(o => o.value === value)));
     setOpen(true);
   };
@@ -198,15 +206,23 @@ export function Select({ id, value, onChange, options, disabled, ariaLabel, clas
         <span className="sel-val">{cur ? (cur.short ?? cur.label) : '—'}</span>
         <svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
       </button>
-      {open && (
-        <ul className={'sel-list' + (up ? ' up' : '') + (align === 'right' ? ' right' : '')} role="listbox" ref={list} aria-label={ariaLabel}>
+      {open && (() => {
+        const ul = (
+        <ul className={'sel-list' + (sheet ? ' sheet' : '') + (up ? ' up' : '') + (align === 'right' ? ' right' : '')} role="listbox" ref={list} aria-label={ariaLabel}>
+          {sheet && ariaLabel && <li className="sel-title" role="presentation">{ariaLabel}</li>}
           {opts.map((o, i) => (
+            // Pick on click, not on touch-down: a tap's click would otherwise land on whatever is under the closed list.
             <li key={o.value + i} role="option" aria-selected={o.value === value} className={(i === hi ? 'hi' : '') + (o.value === value ? ' on' : '')}
-              onPointerEnter={() => setHi(i)} onPointerDown={e => { e.preventDefault(); pick(o.value); }}>
+              onPointerEnter={e => { if (e.pointerType === 'mouse') setHi(i); }}
+              onPointerDown={e => { if (e.pointerType === 'mouse') e.preventDefault(); }}
+              onClick={() => pick(o.value)}>
               <span>{o.label}</span>
               {o.value === value && <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>}
             </li>))}
-        </ul>)}
+        </ul>
+        );
+        return sheet ? createPortal(<><div className="sel-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />{ul}</>, document.body) : ul;
+      })()}
     </div>
   );
 }

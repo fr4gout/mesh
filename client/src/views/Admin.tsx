@@ -3,6 +3,7 @@ import { useApp } from '../App.tsx';
 import { api, monthNow, tk, useResource, type UserRow } from '../lib.ts';
 import { Avatar, Card, ConfirmButton, Icon, Select, Skeleton, useToast } from '../ui.tsx';
 import { GoogleSetup, type GoogleStatus } from './Google.tsx';
+import { QrIcon, QrLogin } from './QrLogin.tsx';
 
 export function Admin() {
   const [tab, setTab] = useState<'people' | 'house' | 'pc' | 'google' | 'log'>('people');
@@ -31,6 +32,7 @@ function People() {
   const sheetNames = boot.settings.members.map(m => m.name).filter(Boolean);
   const [f, setF] = useState({ username: '', display: '', member: '', role: 'member', password: '' });
   const [reset, setReset] = useState<Record<number, string>>({});
+  const [qrFor, setQrFor] = useState<UserRow | null>(null);
   const [made, setMade] = useState<{ who: string; username: string; password: string } | null>(null);
   if (!users.data) return <Skeleton h={300} />;
   const add = async (e: FormEvent) => {
@@ -84,10 +86,12 @@ function People() {
               <div className="user-pw"><input {...PLAIN} aria-label={`New password for ${u.display}`} placeholder="new password" value={reset[u.id] ?? ''} onChange={e => setReset({ ...reset, [u.id]: e.target.value })} />
                 <button className="btn ghost sm" disabled={(reset[u.id] ?? '').length < 6} onClick={() => { patch(u, { password: reset[u.id] }, 'Password reset'); setReset({ ...reset, [u.id]: '' }); }}>Reset</button></div>
               {u.id !== me.id && <div className="user-row-b">
+                <button className="btn ghost sm qr-btn" onClick={() => setQrFor(u)}>{QrIcon}QR login</button>
                 <button className="btn ghost sm" onClick={() => patch(u, { role: u.role === 'admin' ? 'member' : 'admin' }, u.role === 'admin' ? 'Now a member' : 'Now an admin')}>{u.role === 'admin' ? 'Make member' : 'Make admin'}</button>
                 <ConfirmButton onConfirm={() => del(u)}>Remove</ConfirmButton></div>}
             </div>
           </li>))}</ul>
+        <QrLogin open={!!qrFor} onClose={() => setQrFor(null)} userId={qrFor?.id} who={qrFor?.display} />
       </section>
     </div>
   );
