@@ -34,6 +34,11 @@ if (-not (Test-Path $Bundle)) { Fail "No app bundle at $Bundle" }
 $Bundle = (Resolve-Path $Bundle).Path
 if (-not (Get-Command tar.exe -ErrorAction SilentlyContinue)) { Fail 'tar.exe is missing. Use Windows Server 2019 or newer.' }
 New-Item -ItemType Directory -Force -Path $Base, $Var, "$Var\data", "$Var\backups", $Bin, $Logs | Out-Null
+# Repair access on C:\Mesh\var before touching it (an earlier version could leave files nobody could open):
+# Administrators own everything, the folder allows SYSTEM + Administrators, files inside inherit that.
+Run-Native { & icacls.exe $Var /setowner '*S-1-5-32-544' /T /C /Q 2>&1 | Out-Null }
+Run-Native { & icacls.exe $Var /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /C /Q 2>&1 | Out-Null }
+Run-Native { & icacls.exe "$Var\*" /reset /T /C /Q 2>&1 | Out-Null }
 
 # ---------------------------------------------------------------- Node.js (private copy for Mesh)
 # Mesh gets its own Node in C:\Mesh\runtime so a system-wide Node (used by other apps on this VM) is never touched.
