@@ -1562,3 +1562,18 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.45; }
 .lc-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .lc-btns > * { flex: 1; }
 .qr .lc { text-align: left; }
+
+/* login card layout */
+.lc { gap: 14px; padding: 16px; }
+.lc header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.lc-who { min-width: 0; display: grid; gap: 1px; }
+.lc-who b, .lc-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-role { font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; padding: 3px 8px; border-radius: 99px; border: 1px solid var(--line-2); color: var(--ink-2); }
+.lc-code { padding: 12px; }
+.lc-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lc-btns > * { flex: none; }
+.lc-btns .btn { width: 100%; min-width: 0; padding: 0 8px; min-height: 38px; }
+.lc-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.lc-reset { min-height: 30px; padding: 0 12px; }
+.lc-shine { opacity: 0; }
+.lc:hover .lc-shine { opacity: 1; }

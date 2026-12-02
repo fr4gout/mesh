@@ -64,14 +64,13 @@ function Tile({ c, onReset, i, avatars }: { c: LoginCard; onReset: (c: LoginCard
   return (
     <article className="lc" style={{ '--i': i } as CSSProperties}>
       <div className="lc-shine" aria-hidden="true" />
-      <header><Avatar name={c.member || c.display} size="lg" /><div><b>{c.display}</b><span>@{c.username} · {c.role}</span></div></header>
+      <header><Avatar name={c.member || c.display} size="lg" /><div className="lc-who"><b>{c.display}</b><span>@{c.username}</span></div><em className="lc-role">{c.role}</em></header>
       <div className="lc-code"><CardQr text={c.url} /></div>
-      <p className="muted small">Made {c.made}</p>
       <div className="lc-btns">
         <button className="btn ghost sm" onClick={() => { if (!printCards([c], avatars)) toast('Allow pop-ups to print', true); }}>Print</button>
         <button className="btn ghost sm" onClick={() => saveCardImage(c)}>Save image</button>
-        <ConfirmButton onConfirm={() => onReset(c)}>Reset</ConfirmButton>
       </div>
+      <footer className="lc-foot"><span className="muted small">Made {c.made}</span><ConfirmButton className="btn danger sm lc-reset" onConfirm={() => onReset(c)}>Reset</ConfirmButton></footer>
     </article>
   );
 }
