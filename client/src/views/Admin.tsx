@@ -28,7 +28,7 @@ const creds = (m: { username: string; password: string }, url?: string) =>
   `Mesh login (New House)\n${url ? `Open: ${url}\n` : ''}Username: ${m.username}\nPassword: ${m.password}`;
 
 function People() {
-  const { me, boot } = useApp();
+  const { me, boot, month, title: openTitle } = useApp();
   const toast = useToast();
   const users = useResource<UserRow[]>('/api/users', 0);
   const sheetNames = boot.settings.members.map(m => m.name).filter(Boolean);
@@ -81,6 +81,7 @@ function People() {
             <div className="user-mid">
               <div className="pay-n"><b>{u.display}</b>{u.id === me.id && <em className="you">you</em>}<span className="badge">{u.role}</span></div>
               <div className="muted small">@{u.username}{u.mustChange ? ', hasn’t picked a password yet' : ''}</div>
+              {u.member && month && openTitle === boot.open && !month.members.some(n => n.toLowerCase() === u.member.toLowerCase()) && <div className="hint bad small">“{u.member}” isn't in {boot.open} yet. Add them in House settings → Add someone.</div>}
               <div className="user-link"><span className="muted small">Sheet name</span>
                 <Select className="inline" ariaLabel={`Sheet name for ${u.display}`} value={u.member} onChange={v => patch(u, { member: v }, 'Linked')} options={[{ value: '', label: 'none' }, ...[...new Set([...sheetNames, u.member].filter(Boolean))]]} /></div>
             </div>
@@ -108,9 +109,33 @@ function House() {
   const [r, setR] = useState({ from: monthNow(1), rent: String(last?.rent ?? ''), utility: String(last?.utility ?? ''), electricity: String(last?.electricity ?? ''), net: String(last?.net ?? ''), khala: String(last?.khala ?? ''), full: String(last?.full ?? 4), mealOnly: String(last?.mealOnly ?? 2), note: '' });
   const [mem, setMem] = useState(() => Array.from({ length: 8 }, (_, i) => ({ name: s.members[i]?.name ?? '', pays: s.members[i]?.pays || (i < 4 ? 'Rent + meals + bills' : 'Meals + khala') })));
   const [nm, setNm] = useState(monthNow(1));
+  const { title: openTitle, month, reloadMonth } = useApp();
+  const [add, setAdd] = useState({ name: '', kind: 'meal' });
+  const [adding, setAdding] = useState(false);
+  const addMember = async () => {
+    setAdding(true);
+    try {
+      await api('/api/months/member', 'POST', { title: boot.open, name: add.name, kind: add.kind });
+      toast(`${add.name.trim()} is in ${boot.open} now`);
+      setMem(prev => { const i = prev.findIndex(x => !x.name); if (i < 0 || prev.some(x => x.name.toLowerCase() === add.name.trim().toLowerCase())) return prev; const n = [...prev]; n[i] = { name: add.name.trim(), pays: add.kind === 'full' ? 'Rent + meals + bills' : 'Meals + khala' }; return n; });
+      setAdd({ name: '', kind: 'meal' });
+      await Promise.all([reloadBoot(), reloadMonth()]);
+    } catch (x) { toast((x as Error).message, true); } finally { setAdding(false); }
+  };
+  const inOpen = openTitle === boot.open ? month?.members ?? [] : [];
   const save = async (path: string, body: object, msg: string) => { try { await api(path, path === '/api/months' ? 'POST' : 'PUT', body); toast(msg); await reloadBoot(); } catch (x) { toast((x as Error).message, true); } };
   return (
     <div className="grid">
+      <Card title={`Add someone to ${boot.open}`} className="span add-mem">
+        <p className="muted small" style={{ marginBottom: 12 }}>For someone joining this month. Mesh puts them in the next free slot of the {boot.open} tab and makes every part of the sheet count them: meal chart, bazar payments, khala (and rent, electricity, net if they pay rent), the boarder count for this month in Settings, and who pays whom. They're also added to the members for new months. Bills are not split by days: use their Due on the bill to give a discount for a late join.</p>
+        {inOpen.length > 0 && <p className="add-mem-now"><span className="muted small">In {boot.open} now</span>{inOpen.map(n => <span key={n} className="chip-s">{n}</span>)}</p>}
+        <div className="row">
+          <label className="f">Name in the sheet<input id="am-name" value={add.name} onChange={e => setAdd({ ...add, name: e.target.value })} placeholder="e.g. Tanvir" autoCapitalize="words" /></label>
+          <label className="f">Pays<Select id="am-kind" value={add.kind} onChange={v => setAdd({ ...add, kind: v })} options={[{ value: 'meal', label: 'Meals + khala' }, { value: 'full', label: 'Rent + meals + bills' }]} /></label>
+          <button className="btn" style={{ alignSelf: 'end' }} disabled={!add.name.trim() || adding} onClick={addMember}>{adding ? 'Adding…' : `Add to ${boot.open}`}</button>
+        </div>
+        <p className="muted small" style={{ marginTop: 10 }}>To let them log in, also add them in People &amp; logins with the same sheet name.</p>
+      </Card>
       <Card title="Start a new month" className="margin ruled">
         <p className="muted small" style={{ marginBottom: 12 }}>Copies the TEMPLATE tab in the sheet, names it like “January 2027” and fills in the dates. Members and rates come from below.</p>
         <div className="row"><label className="f">Month<input id="nm-month" type="month" value={nm} onChange={e => setNm(e.target.value)} /></label>
@@ -141,7 +166,7 @@ function House() {
         </div>
       </Card>
       <Card title="Members for new months" className="span margin">
-        <p className="muted small" style={{ marginBottom: 10 }}>Order matters: the first 4 pay rent; the rest pay meals and khala (same as your sheet).</p>
+        <p className="muted small" style={{ marginBottom: 10 }}>Used when a new month is started. Each person's “Pays” decides whether they get rent, electricity and net. If you change the number of full or meal-only boarders here, also change the counts in Rates. To add someone to the current month, use “Add someone” above.</p>
         <div className="form">{mem.map((m, i) => (
           <div className="row" key={i}>
             <label className="f">Slot {i + 1}<input id={'mb-' + i} value={m.name} onChange={e => setMem(mem.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} placeholder="empty" /></label>

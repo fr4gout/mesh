@@ -303,6 +303,16 @@ route('POST', '/api/months', 'admin', async ({ body, user }) => {
   db.log(who(user), 'started month', title);
   return { title };
 });
+route('POST', '/api/months/member', 'admin', async ({ body, user }) => {
+  const title = s(body.title, 40); const name = s(body.name, 40).replace(/\s+/g, ' ');
+  if (!name) fail(400, 'Type their name as it should appear in the sheet');
+  if (lockedMonths().includes(title)) fail(423, `${title} is closed. Reopen it first.`);
+  if (!(await sheet.months()).some(m => m.title === title)) fail(404, 'No such month');
+  let r: Awaited<ReturnType<typeof sheet.addToMonth>>;
+  try { r = await sheet.addToMonth(title, name, body.kind === 'full'); } catch (e) { fail(400, e instanceof Error ? e.message : String(e)); }
+  db.log(who(user), 'added a member to the month', `${title}: ${name} (${body.kind === 'full' ? 'rent + meals + bills' : 'meals + khala'})`);
+  return { ok: true, ...r! };
+});
 route('PUT', '/api/settings/general', 'admin', async ({ body, user }) => {
   const b = Number(body.bkash); if (!(b >= 0 && b < 0.2)) fail(400, 'bKash charge looks wrong');
   await sheet.saveGeneral(s(body.manager, 40), s(body.managerFull, 60), b);
