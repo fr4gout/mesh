@@ -154,7 +154,9 @@ if ((Test-Path "$Up\data") -and ((-not (Test-Path "$Var\data\ledger.db")) -or $P
   Say 'Logins, photos and history copied from the PC.'
 }
 # only SYSTEM and Administrators may read the secrets
-Run-Native { & icacls.exe $Var /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' /T /Q | Out-Null }
+# the folder gets SYSTEM + Administrators only; everything inside inherits exactly that
+Run-Native { & icacls.exe $Var /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null }
+Run-Native { & icacls.exe "$Var\*" /reset /T /C /Q | Out-Null }
 
 # ---------------------------------------------------------------- swap in the new code
 if (Test-Path "$App.old") { Remove-Item -Recurse -Force "$App.old" }
