@@ -293,6 +293,32 @@ export function makeSheet(g: Google) {
     if (data.length) await write(data);
   }
 
+  /**
+   * Month tabs made before the TEMPLATE had it type "Already Paid" by hand, so House Bill payments
+   * in the Payments Log never reach them. Keep the hand-typed part and add the log's SUMIFS.
+   */
+  async function linkPaid(key: string) {
+    const t = (await months()).find(x => x.key === key); if (!t) return;
+    const range = `${q(t.title)}!A1:Z100`;
+    const [[v], [f]] = await Promise.all([g.batchGet([range]), g.batchGet([range], 'FORMULA')]);
+    const st = findCell(v, s2 => s2 === 'Name/Category', [40, 70], [0, 4]); if (!st) return;
+    let col = -1;
+    for (let c = st.c; c < st.c + 14; c++) if (str(at(v, st.r, c)).toLowerCase() === 'already paid -') col = c;
+    if (col < 0) return;
+    const [y, mo] = key.split('-').map(Number);
+    const data: { range: string; values: Cell[][] }[] = [];
+    for (let r = st.r + 1; r < st.r + 12 && str(at(v, r, st.c)) !== 'Total'; r++) {
+      if (!str(at(v, r, st.c))) continue;
+      const old = at(f, r, col);
+      if (typeof old === 'string' && old.includes('Payments Log')) continue;
+      const kept = typeof old === 'string' ? old.replace(/^=/, '').trim() : typeof old === 'number' ? String(old) : '';
+      const name = a1(r, st.c);
+      const sum = `SUMIFS('Payments Log'!$E:$E,'Payments Log'!$D:$D,${name},'Payments Log'!$F:$F,"House Bill",'Payments Log'!$C:$C,DATE(${y},${mo},1))`;
+      data.push({ range: `${q(t.title)}!${a1(r, col)}`, values: [[`=${kept ? `(${kept})+` : ''}${sum}`]] });
+    }
+    if (data.length) await write(data);
+  }
+
   /** "130+50" stays a formula so the sheet keeps the itemised sum, like before. */
   const asEntry = (expr: string): Cell => {
     const e = expr.replace(/\s|,|৳/g, '');
@@ -364,6 +390,7 @@ export function makeSheet(g: Google) {
         { range: `'Payments Log'!B${r}`, values: [[p.date]] },
         { range: `'Payments Log'!D${r}:H${r}`, values: [[p.member, asEntry(p.expr), p.type, p.method, p.note]] },
       ]);
+      if (p.type === 'House Bill') await linkPaid(p.date.slice(0, 7));
       return r;
     },
     async editPayment(row: number, p: { date: string; member: string; expr: string; type: string; method: string; note: string }) {
@@ -371,7 +398,9 @@ export function makeSheet(g: Google) {
         { range: `'Payments Log'!B${row}`, values: [[p.date]] },
         { range: `'Payments Log'!D${row}:H${row}`, values: [[p.member, asEntry(p.expr), p.type, p.method, p.note]] },
       ]);
+      if (p.type === 'House Bill') await linkPaid(p.date.slice(0, 7));
     },
+    linkPaid,
     async deletePayment(row: number) { await g.clear([`'Payments Log'!B${row}`, `'Payments Log'!D${row}:H${row}`]); invalidate(); },
     async addItem(i: { date: string; item: string; category: string; qty: string; unit: string; price: string; by: string; note: string }) {
       const rows = (await g.batchGet([`'Bazar Items'!B${ITEM_FIRST}:B${ITEM_LAST}`]))[0];
