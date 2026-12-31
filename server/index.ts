@@ -128,7 +128,12 @@ const who = (u: User | null) => (u ? u.display : 'someone');
 const pub = (u: User | null) => u && { id: u.id, username: u.username, display: u.display, member: u.member, role: u.role, mustChange: !!u.mustChange };
 
 const googleStatus = () => ({ connected: !!live, email: google.email, error: google.error, months: google.months, newest: google.newest, sheetId: conf.sheetId, hasKey: existsSync(keyFile) });
-route('GET', '/api/status', 'none', async ({ user }) => ({ setup: db.userCount() === 0, me: pub(user), google: googleStatus() }));
+route('GET', '/api/status', 'none', async ({ user }) => {
+  const g = googleStatus();
+  // Only whoever may set up Google sees the sheet's ID and the robot's email. Deploy reads the rest without a login.
+  const google = canSetupGoogle(user) ? g : { connected: g.connected, months: g.months, newest: g.newest };
+  return { setup: db.userCount() === 0, me: pub(user), google };
+});
 
 // Google setup from the browser: allowed before anyone has a login, and later only for admins.
 const canSetupGoogle = (u: User | null) => db.userCount() === 0 || u?.role === 'admin';

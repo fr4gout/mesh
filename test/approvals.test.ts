@@ -42,6 +42,13 @@ const extras = async (who = w.boss) => ok(await who(`/api/extras?title=${encodeU
 const ask = (who: typeof rafi, d: number, member: string, v: object) => who('/api/meals', 'PUT', { title, date: day(d), slots: { [member]: v } });
 const item = (d: number, member: string, slot: string, want: number) => ({ title, date: day(d), member, slot, want });
 
+test('only admins see the sheet ID and the robot email', async () => {
+  const open = await (await fetch(w.base + '/api/status')).json() as any;
+  assert.deepEqual(open.google, { connected: true, months: 1, newest: title });
+  assert.equal(ok(await rafi('/api/status')).google.sheetId, undefined);
+  assert.equal(ok(await w.boss('/api/status')).google.sheetId, 'test');
+});
+
 test('a member\'s meal waits, then the approved total goes to the sheet', async () => {
   assert.equal(ok(await ask(rafi, 10, 'Rafi', { l: 1, d: 2 })).waiting, true);
   assert.equal((await inSheet(10)).meals.Rafi, undefined);
