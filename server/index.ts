@@ -9,7 +9,9 @@ import { tmpdir } from 'node:os';
 import { fullBackup } from '../scripts/full-backup.mjs';
 import { makeGoogle } from './google.ts';
 import { makeSheet, monthKey, type Sheet } from './sheet.ts';
-import { openDb, type User, type Role } from './db.ts';
+import { openDb, type MealRec, type User, type Role } from './db.ts';
+import { DEFAULT_CLOSES, EMPTY_ROW, SLOTS, closeAt, dhaka, nextDate, slotName, split, type Closes, type Slot, type Split } from './rules.ts';
+import { isPushService, newVapid, wake, type Vapid } from './push.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const confPath = process.env.NHL_CONFIG ?? join(ROOT, 'config.json');
@@ -87,13 +89,17 @@ const isoDate = (v: unknown) => { const d = s(v, 10); if (!/^\d{4}-\d{2}-\d{2}$/
 /** Accepts sums like 130+1500-60; rejects anything else. */
 function amountExpr(v: unknown): string {
   const e = s(v, 200).replace(/[\s,৳]/g, '');
+  amountValue(e);
+  return e;
+}
+const taka = (expr: string) => '৳' + amountValue(expr).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+function amountValue(e: string): number {
   if (!e || !/^[-+*/().\d]+$/.test(e)) fail(400, 'Amount should be a number or a sum like 130+1500');
   let i = 0;
   const num = (): number => { if (e[i] === '(') { i++; const x = add(); if (e[i++] !== ')') throw 0; return x; } if (e[i] === '-') { i++; return -num(); } const m = /^\d+(\.\d+)?/.exec(e.slice(i)); if (!m) throw 0; i += m[0].length; return +m[0]; };
   const mul = (): number => { let x = num(); while (e[i] === '*' || e[i] === '/') { const o = e[i++]; const y = num(); x = o === '*' ? x * y : x / y; } return x; };
   const add = (): number => { let x = mul(); while (e[i] === '+' || e[i] === '-') { const o = e[i++]; const y = mul(); x = o === '+' ? x + y : x - y; } return x; };
-  try { const x = add(); if (i !== e.length || !Number.isFinite(x)) throw 0; } catch { fail(400, 'Amount should be a number or a sum like 130+1500'); }
-  return e;
+  try { const x = add(); if (i !== e.length || !Number.isFinite(x)) throw 0; return x; } catch { return fail(400, 'Amount should be a number or a sum like 130+1500'); }
 }
 
 const fails = new Map<string, { n: number; until: number }>();
@@ -203,41 +209,78 @@ route('GET', '/api/items', 'user', async ({ url }) => {
   return (await sheet.items()).filter(p => !key || p.month === key);
 });
 
-/** Members may only change the newest (open) month. */
+/** Members may only change the newest (open) month. Meals are the exception: their closing times already protect the past,
+ *  and on the 31st today's dinner must stay open even if next month's tab exists. */
 const lockedMonths = () => db.kvGet<string[]>('locked', []);
-async function guardMonth(user: User, title: string) {
+async function guardMonth(user: User, title: string, meals = false) {
   if (!(await sheet.months()).some(m => m.title === title)) fail(404, 'No such month');
   if (lockedMonths().includes(title)) fail(423, `${title} is closed. Send a fix request if something is wrong.`);
-  if (user.role !== 'admin' && title !== await openMonth()) fail(403, 'Only admins can change a past month');
+  if (!meals && user.role !== 'admin' && title !== await openMonth()) fail(403, 'Only admins can change a past month');
 }
 
 route('PUT', '/api/meals', 'user', async ({ body, user }) => {
   const title = s(body.title); const date = isoDate(body.date);
-  await guardMonth(user!, title);
-  const counts: Record<string, number> = {};
-  for (const [k, v] of Object.entries(body.counts ?? {})) {
-    const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 20) fail(400, 'Meal count must be 0–20');
-    if (user!.role !== 'admin' && k !== user!.member) fail(403, 'You can only change your own meals');
-    counts[k] = n;
+  await guardMonth(user!, title, true);
+  if (!body.slots) fail(400, 'Mesh was updated. Refresh this page, then try again.');
+  const next: Record<string, Partial<Record<Slot, number>>> = {};
+  for (const [k, v] of Object.entries(body.slots as Record<string, Record<string, unknown>>)) {
+    next[k] = {};
+    for (const slot of SLOTS) if (v?.[slot] !== undefined) {
+      const n = Number(v[slot]); if (!Number.isFinite(n) || n < 0 || n > 10) fail(400, 'Meal count must be 0–10');
+      next[k][slot] = n;
+    }
   }
-  await sheet.setMeals(title, date, counts);
-  db.log(who(user), 'meals', `${date} ${Object.entries(counts).map(([k, v]) => `${k}=${v}`).join(', ')}`);
-  return { ok: true };
+  return { ok: true, waiting: await serial(() => changeMeals(user!, title, date, next)) };
+});
+route('POST', '/api/meals/decide', 'admin', async ({ body, user }) => {
+  // The page sends the numbers the admin was looking at, so a change made a second ago is never approved unseen.
+  const picks = new Set((Array.isArray(body.items) ? body.items : []).map((x: any) => [x.title, x.date, x.member, x.slot, x.want].join('|')));
+  const done = await decideMeals((r, slot) => picks.has([r.title, r.date, r.member, slot, r[`w${slot}`]].join('|')), body.accept === true, user!);
+  return { done, skipped: picks.size - done };
 });
 route('POST', '/api/bazar', 'user', async ({ body, user }) => {
   const title = s(body.title); const date = isoDate(body.date); const expr = amountExpr(body.expr);
   await guardMonth(user!, title);
-  const shoppers = Array.isArray(body.shoppers) ? body.shoppers.map((x: unknown) => s(x, 40)).filter(Boolean).slice(0, 8) : [];
-  await sheet.addBazar(title, date, expr, shoppers, s(body.desc, 200));
-  if (shoppers.length) { const q = await rota(); db.kvSet('rota', [...q.filter(n => !shoppers.includes(n)), ...q.filter(n => shoppers.includes(n))]); }
+  if (monthKey(title) !== date.slice(0, 7)) fail(400, 'That day is not in this month');
+  const shoppers: string[] = Array.isArray(body.shoppers) ? body.shoppers.map((x: unknown) => s(x, 40)).filter(Boolean).slice(0, 8) : [];
+  const desc = s(body.desc, 200);
+  if (user!.role !== 'admin') {
+    const id = db.addTrip({ userId: user!.id, member: user!.member || user!.display, title, date, expr, shoppers, desc });
+    db.log(who(user), 'sent bazar for approval', `${date} ৳${expr} ${shoppers.join(', ')}`);
+    notify(admins(), 'Bazar waiting for approval', `${who(user)}: ${taka(expr)} on ${dayText(date)}${desc ? `, ${desc}` : ''}`, 'approve');
+    return { ok: true, waiting: true, id };
+  }
+  await serial(() => sheet.addBazar(title, date, expr, shoppers, desc));
+  await rotaDone(shoppers);
   db.log(who(user), 'added bazar', `${date} ৳${expr} ${shoppers.join(', ')}`);
   return { ok: true };
 });
+route('POST', '/api/bazar/:id', 'admin', async ({ body, user, url }) => {
+  const id = Number(url.pathname.split('/').pop()), accept = body.accept === true, reply = s(body.reply, 200);
+  const t = await serial(async () => {
+    const x = db.trip(id) ?? fail(404, 'No such bazar trip');
+    if (x!.status !== 'pending') fail(400, 'Already decided');
+    if (accept) { await guardMonth(user!, x!.title); await sheet.addBazar(x!.title, x!.date, x!.expr, x!.shoppers, x!.desc); }
+    db.decideTrip(id, accept ? 'approved' : 'rejected', reply, user!.display);
+    return x!;
+  });
+  if (accept) await rotaDone(t.shoppers);
+  db.log(who(user), accept ? 'approved bazar' : 'rejected bazar', `${t.date} ৳${t.expr} ${t.member}`);
+  notify([t.userId], accept ? 'Bazar approved' : 'Bazar not approved', `${taka(t.expr)} on ${dayText(t.date)}${reply ? `: ${reply}` : accept ? '. It is in the sheet now.' : ''}`, 'bazar', user!.id);
+  return { ok: true };
+});
+route('DELETE', '/api/bazar/:id', 'user', async ({ user, url }) => serial(async () => {
+  const t = db.trip(Number(url.pathname.split('/').pop())) ?? fail(404, 'No such bazar trip');
+  if (t!.userId !== user!.id) fail(403, 'Only the person who sent it can take it back');
+  if (t!.status !== 'pending') fail(400, 'Already decided');
+  db.decideTrip(t!.id, 'rejected', 'Taken back', user!.display);
+  db.log(who(user), 'took back a bazar trip', `${t!.date} ৳${t!.expr}`); return { ok: true };
+}));
 route('PUT', '/api/bazar', 'admin', async ({ body, user }) => {
   const title = s(body.title); const date = isoDate(body.date);
   const expr = s(body.expr) ? amountExpr(body.expr) : '';
   const shoppers = Array.isArray(body.shoppers) ? body.shoppers.map((x: unknown) => s(x, 40)).filter(Boolean).slice(0, 8) : [];
-  await sheet.setBazarDay(title, date, expr, shoppers, s(body.desc, 200));
+  await serial(() => sheet.setBazarDay(title, date, expr, shoppers, s(body.desc, 200)));
   db.log(who(user), 'edited bazar day', `${date} → ${expr || 'empty'}`);
   return { ok: true };
 });
@@ -318,6 +361,12 @@ route('PUT', '/api/settings/general', 'admin', async ({ body, user }) => {
   await sheet.saveGeneral(s(body.manager, 40), s(body.managerFull, 60), b);
   db.log(who(user), 'changed settings'); return { ok: true };
 });
+route('PUT', '/api/settings/closes', 'admin', async ({ body, user }) => {
+  const l = Number(body.l), d = Number(body.d);
+  if (!Number.isInteger(l) || l < -360 || l > 600) fail(400, 'Lunch can close between 6 pm the day before and 10 am');
+  if (!Number.isInteger(d) || d < 720 || d > 1260) fail(400, 'Dinner can close between 12 pm and 9 pm');
+  db.kvSet('closes', { l, d }); db.log(who(user), 'changed meal closing times'); return { ok: true };
+});
 route('PUT', '/api/settings/rate', 'admin', async ({ body, user }) => {
   const from = s(body.from, 7); if (!/^\d{4}-\d{2}$/.test(from)) fail(400, 'Pick a month');
   const n = (k: string) => { const x = Number(body[k]); if (!Number.isFinite(x) || x < 0) fail(400, `Check ${k}`); return x; };
@@ -333,6 +382,10 @@ route('PUT', '/api/settings/members', 'admin', async ({ body, user }) => {
 // ---------------------------------------------------------------- extras
 // rota for bazar duty, guest meals, bazar slip photos, "I paid" claims, month lock, change history
 const photoDir = join(dataDir, 'photos');
+async function rotaDone(shoppers: string[]) {
+  if (!shoppers.length) return;
+  const q = await rota(); db.kvSet('rota', [...q.filter(n => !shoppers.includes(n)), ...q.filter(n => shoppers.includes(n))]);
+}
 async function rota(): Promise<string[]> {
   const ms = await sheet.months(); const members = ms[0] ? (await sheet.month(ms[0].title)).members : [];
   let q = db.kvGet<string[]>('rota', []).filter(n => members.includes(n));
@@ -351,10 +404,14 @@ route('GET', '/api/extras', 'user', async ({ url, user }) => {
     locked: lockedMonths(), rota: await rota(), guests: db.guests(title),
     photos: db.photos(title).map(p => ({ id: p.id, date: p.date, by: p.by, at: p.at })),
     claims: db.claims(isA ? undefined : user!.id), pendingClaims: isA ? db.pendingClaims() : 0,
+    closes: closes(), splits: await splits(title), waitingMeals: isA ? db.waitingMeals() : [],
+    waitingTrips: db.waitingTrips().map(t => ({ ...t, photos: db.tripPhotos(t.id) })), unread: db.unread(user!.id),
   };
 });
 route('POST', '/api/lock', 'admin', async ({ body, user }) => {
   const title = s(body.title, 40); if (!(await sheet.months()).some(m => m.title === title)) fail(404, 'No such month');
+  const waiting = db.waitingTrips().filter(t => t.title === title).length + db.waitingMeals().filter(r => r.title === title).length;
+  if (body.lock && waiting) fail(409, `Approve or reject the ${waiting} waiting ${waiting === 1 ? 'entry' : 'entries'} in ${title} first`);
   const cur = lockedMonths().filter(t => t !== title);
   db.kvSet('locked', body.lock ? [...cur, title] : cur);
   db.log(who(user), body.lock ? 'closed month' : 'reopened month', title); return { ok: true };
@@ -367,31 +424,44 @@ route('POST', '/api/rota/swap', 'user', async ({ body, user }) => {
   db.log(who(user), 'swapped bazar turn', `${a} ↔ ${b}`); return { ok: true };
 });
 route('POST', '/api/guests', 'user', async ({ body, user }) => {
-  const title = s(body.title, 40); const date = isoDate(body.date); await guardMonth(user!, title);
+  const title = s(body.title, 40); const date = isoDate(body.date); await guardMonth(user!, title, true);
   const host = s(body.host, 40) || user!.member; if (user!.role !== 'admin' && host !== user!.member) fail(403, 'You can only add your own guests');
   const count = Number(body.count); if (!Number.isInteger(count) || count < 1 || count > 10) fail(400, 'Guests: 1 to 10 meals');
-  const m = await sheet.month(title); const d = m.days.find(x => x.date === date) ?? fail(400, 'That day is not in this month');
-  if (!m.members.includes(host)) fail(400, 'Pick a host from the sheet');
-  await sheet.setMeals(title, date, { [host]: (d!.meals[host] ?? 0) + count });
-  db.addGuest({ title, date, host, count, note: s(body.note, 80), by: user!.display });
-  db.log(who(user), 'added guest meals', `${date} ${host}+${count}`); return { ok: true };
+  const slot: Slot = body.slot === 'l' ? 'l' : body.slot === 'd' ? 'd' : fail(400, 'Pick lunch or dinner');
+  const waiting = await serial(async () => {
+    const cur = await mealNow(title, date, host, user!.role === 'admin');
+    const w = await changeMeals(user!, title, date, { [cur.member]: { [slot]: (cur[`w${slot}`] ?? cur[slot]) + count } });
+    db.addGuest({ title, date, host: cur.member, count, note: s(body.note, 80), by: user!.display, slot, status: w ? 'pending' : 'ok' });
+    return w;
+  });
+  db.log(who(user), 'added guest meals', `${date} ${host}+${count} ${slotName(slot).toLowerCase()}`); return { ok: true, waiting };
 });
 route('DELETE', '/api/guests/:id', 'user', async ({ user, url }) => {
   const g = db.guest(Number(url.pathname.split('/').pop())) ?? fail(404, 'No such guest');
   if (user!.role !== 'admin' && g!.host !== user!.member) fail(403, 'Only the host or an admin can remove this');
-  await guardMonth(user!, g!.title);
-  const d = (await sheet.month(g!.title)).days.find(x => x.date === g!.date);
-  await sheet.setMeals(g!.title, g!.date, { [g!.host]: Math.max(0, (d?.meals[g!.host] ?? 0) - g!.count) });
-  db.delGuest(g!.id); db.log(who(user), 'removed guest meals', `${g!.date} ${g!.host}−${g!.count}`); return { ok: true };
+  await guardMonth(user!, g!.title, true);
+  await serial(async () => {
+    const now = db.guest(g!.id) ?? fail(404, 'No such guest');
+    if (now!.status === 'removing') fail(400, 'Already waiting for approval');
+    const cur = await mealNow(g!.title, g!.date, g!.host, user!.role === 'admin');
+    const slot: Slot = g!.slot || (cur.d >= g!.count ? 'd' : 'l'); // guests from before lunch/dinner have no slot
+    // Leave the list first: undoing a waiting guest puts the count back, which settles the guests still on it.
+    if (now!.status === 'pending') db.delGuest(g!.id);
+    const w = await changeMeals(user!, g!.title, g!.date, { [cur.member]: { [slot]: Math.max(0, (cur[`w${slot}`] ?? cur[slot]) - g!.count) } });
+    if (now!.status === 'ok') { if (w && g!.slot) db.guestLeaving(g!.id); else db.delGuest(g!.id); }
+  });
+  db.log(who(user), 'removed guest meals', `${g!.date} ${g!.host}−${g!.count}`); return { ok: true };
 });
 route('POST', '/api/photos', 'user', async ({ body, user }) => {
   const title = s(body.title, 40); const date = isoDate(body.date); await guardMonth(user!, title);
+  const trip = body.trip ? db.trip(Number(body.trip)) : undefined;
+  if (body.trip && (!trip || trip.userId !== user!.id || trip.title !== title || trip.date !== date)) fail(400, 'That bazar trip is not yours');
   const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.data ?? '')); if (!m) fail(400, 'That is not a photo');
   const buf = Buffer.from(m![2], 'base64'); if (buf.length > 3_000_000) fail(413, 'Photo is too big');
   mkdirSync(photoDir, { recursive: true });
   const file = `${date}-${Date.now()}.${m![1] === 'jpeg' ? 'jpg' : m![1]}`;
   writeFileSync(join(photoDir, file), buf);
-  db.addPhoto({ title, date, file, by: user!.display, userId: user!.id });
+  db.addPhoto({ title, date, file, by: user!.display, userId: user!.id, trip: trip?.id ?? null });
   db.log(who(user), 'added bazar slip photo', `${date}`); return { ok: true };
 });
 route('GET', '/api/photos/:id', 'user', async ({ url, res }) => {
@@ -564,11 +634,178 @@ route('POST', '/api/requests/:id', 'admin', async ({ body, user, url }) => {
   const r = db.request(id) ?? fail(404, 'No such request');
   if (r!.status !== 'pending') fail(400, 'This request was already decided');
   const accept = body.accept === true; const reply = s(body.reply, 300);
-  if (accept && r!.kind === 'meals' && r!.date && r!.value !== null) await sheet.setMeals(r!.title, r!.date, { [r!.member]: r!.value });
+  if (accept && r!.kind === 'meals' && r!.date && r!.value !== null) await serial(() => sheet.setMeals(r!.title, r!.date, { [r!.member]: r!.value! }));
   db.decide(id, accept ? 'accepted' : 'denied', reply, user!.display);
   db.log(who(user), accept ? 'accepted a fix' : 'denied a fix', `${r!.member}: ${r!.kind} ${r!.title}${r!.date ? ' ' + r!.date : ''}`);
   return { ok: true };
 });
+
+// ---------------------------------------------------------------- approvals
+// Members' meals and bazar wait here until an admin approves; only then are they written to the sheet.
+// Waiting meals approve themselves at closing time. Bazar never does: a wrong amount changes everyone's bill.
+let queue: Promise<unknown> = Promise.resolve();
+/** One at a time: each step reads the sheet, adds to it and writes it back. */
+function serial<T>(fn: () => Promise<T>): Promise<T> { const p = queue.then(fn); queue = p.catch(() => {}); return p; }
+const closes = () => db.kvGet<Closes>('closes', DEFAULT_CLOSES);
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const dayText = (iso: string) => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+async function splits(title: string) {
+  const months = await sheet.months(); if (!months.some(m => m.title === title)) return {};
+  const m = await sheet.month(title), rows = new Map(db.meals(title).map(r => [`${r.date}|${r.member}`, r]));
+  const out: Record<string, Record<string, Split>> = {};
+  for (const d of m.days) for (const n of m.members) {
+    const row = rows.get(`${d.date}|${n}`), total = d.meals[n] ?? 0;
+    if (row || total) (out[d.date] ??= {})[n] = split(total, row);
+  }
+  return out;
+}
+async function mealNow(title: string, date: string, name: string, fresh: boolean) {
+  const m = await sheet.month(title, fresh);
+  const d = m.days.find(x => x.date === date) ?? fail(400, 'That day is not in this month');
+  const member = m.members.find(n => same(n, name)) ?? fail(400, `${name || 'That login'} is not in ${title}`);
+  return { member: member!, ...split(d!.meals[member!] ?? 0, db.meal(title, date, member!)) };
+}
+/** Admins write straight to the sheet; a member's change waits. Call inside serial(). Returns true if something now waits. */
+async function changeMeals(user: User, title: string, date: string, next: Record<string, Partial<Record<Slot, number>>>) {
+  // A member only asks, so the cached month will do; approving reads the sheet again.
+  const admin = user.role === 'admin', m = await sheet.month(title, admin), c = closes();
+  const day = m.days.find(x => x.date === date) ?? fail(400, 'That day is not in this month');
+  const list = Object.entries(next).map(([name, want]) => {
+    if (!admin && !same(name, user.member)) fail(403, 'You can only change your own meals');
+    const member = m.members.find(n => same(n, name)) ?? fail(400, `${name || 'Your login'} is not in ${title}`);
+    if (!admin) for (const slot of SLOTS) if (want[slot] !== undefined && Date.now() >= closeAt(date, slot, c)) fail(423, `${slotName(slot)} for ${dayText(date)} is closed. Ask the manager to change it.`);
+    const row = db.meal(title, date, member!);
+    return { member: member!, want, row, cur: split(day!.meals[member!] ?? 0, row) };
+  });
+  if (admin) await sheet.setMeals(title, date, Object.fromEntries(list.map(x => [x.member, (x.want.l ?? x.cur.l) + (x.want.d ?? x.cur.d)])));
+  let waiting = false;
+  for (const { member, want, row, cur } of list) {
+    const r: MealRec = { ...EMPTY_ROW, ...row, title, date, member };
+    if (admin || !cur.guess) { r.l = cur.l; r.d = cur.d; }
+    for (const slot of SLOTS) {
+      const n = want[slot]; if (n === undefined) continue;
+      r[`m${slot}`] = 1;
+      if (admin) { r[slot] = n; r[`w${slot}`] = null; db.settleGuests(title, date, member, slot, true); }
+      else if (n === cur[slot]) { r[`w${slot}`] = null; db.settleGuests(title, date, member, slot, false); }
+      else { r[`w${slot}`] = n; waiting = true; }
+    }
+    db.saveMeal(r);
+  }
+  db.log(user.display, admin ? 'meals' : waiting ? 'asked for meals' : 'marked meals',
+    `${date} ${list.map(x => `${x.member}: ${SLOTS.filter(k => x.want[k] !== undefined).map(k => `${slotName(k).toLowerCase()} ${x.want[k]}`).join(' ')}`).join(', ')}`);
+  if (waiting) nudgeAdmins();
+  return waiting;
+}
+/** Approves or rejects the waiting meals that `pick` chooses. by = null: closing time did it. */
+const decideMeals = (pick: (r: MealRec, slot: Slot) => boolean, accept: boolean, by: User | null) => serial(async () => {
+  const todo = db.waitingMeals().map(r => ({ r, slots: SLOTS.filter(k => r[`w${k}`] !== null && pick(r, k)) })).filter(x => x.slots.length);
+  if (!todo.length) return 0;
+  const months = await sheet.months(), told = new Map<string, string[]>();
+  let done = 0;
+  for (const title of new Set(todo.map(x => x.r.title))) {
+    // tab renamed or deleted in the sheet: nothing left to approve
+    const m = months.some(x => x.title === title) ? await sheet.month(title, true) : null;
+    const mine = todo.filter(x => x.r.title === title);
+    for (const date of new Set(mine.map(x => x.r.date))) {
+      const day = m?.days.find(d => d.date === date);
+      const rows = mine.filter(x => x.r.date === date).map(({ r, slots }) => {
+        const ok = accept && !!day && m!.members.includes(r.member);
+        const cur = split(day?.meals[r.member] ?? 0, r), next: MealRec = { ...r };
+        if (ok) { next.l = cur.l; next.d = cur.d; }
+        for (const k of slots) { if (ok) next[k] = r[`w${k}`]; next[`w${k}`] = null; }
+        return { r, slots, ok, next };
+      });
+      const counts = Object.fromEntries(rows.filter(x => x.ok).map(x => [x.r.member, x.next.l! + x.next.d!]));
+      if (Object.keys(counts).length) await sheet.setMeals(title, date, counts); // throws: everything stays waiting
+      for (const { r, slots, ok, next } of rows) {
+        db.saveMeal(next); done += slots.length;
+        for (const k of slots) db.settleGuests(title, date, r.member, k, ok);
+        const text = slots.map(k => `${slotName(k).toLowerCase()} ${r[`w${k}`]}`).join(', ');
+        db.log(by?.display ?? 'Mesh', ok ? (by ? 'approved meals' : 'auto-approved meals') : 'rejected meals', `${date} ${r.member}: ${text.replace(', ', ' ')}`);
+        told.set(r.member, [...(told.get(r.member) ?? []), `${dayText(date)}: ${text}`]);
+      }
+    }
+  }
+  for (const [member, lines] of told)
+    notify(usersOf(member), accept ? (by ? 'Meals approved' : 'Meals auto-approved') : 'Meals not approved', lines.join('. '), 'meals', by?.id);
+  return done;
+});
+
+// ---------------------------------------------------------------- notifications
+const admins = () => db.users().filter(u => u.role === 'admin').map(u => u.id);
+const usersOf = (member: string) => db.users().filter(u => u.member && same(u.member, member)).map(u => u.id);
+function vapid() { let v = db.kvGet<Vapid | null>('vapid', null); if (!v) { v = newVapid(); db.kvSet('vapid', v); } return v; }
+/** Puts a note in each person's bell list and wakes their devices. `except` is whoever did it. */
+function notify(users: number[], title: string, body: string, link: string, except?: number) {
+  const subject = conf.publicUrl?.startsWith('https://') ? conf.publicUrl : 'mailto:admin@example.com';
+  for (const id of new Set(users)) {
+    if (id === except) continue;
+    db.addNote(id, title, body, link);
+    for (const e of db.devices(id)) wake(e, vapid(), subject).then(r => { if (r === 'gone') db.unsubscribe(e); });
+  }
+}
+// Tapping + five times is one notification: wait a minute, then say what is waiting.
+let nudge: NodeJS.Timeout | undefined;
+function nudgeAdmins() {
+  if (nudge) return;
+  nudge = setTimeout(() => {
+    nudge = undefined;
+    const rows = db.waitingMeals(); if (!rows.length) return;
+    notify(admins(), 'Meals waiting for approval', `From ${[...new Set(rows.map(r => r.member))].join(', ')}`, 'approve');
+    broadcast('note');
+  }, 60_000);
+}
+route('GET', '/api/notes', 'user', async ({ user }) => db.notes(user!.id));
+route('POST', '/api/notes/read', 'user', async ({ user }) => { db.readNotes(user!.id); return { ok: true }; });
+route('GET', '/api/push/key', 'user', async () => ({ key: vapid().pub }));
+route('POST', '/api/push', 'user', async ({ body, user }) => {
+  const e = s(body.endpoint, 1000); if (!isPushService(e)) fail(400, 'This browser\'s notification service is not supported');
+  db.subscribe(e, user!.id); return { ok: true };
+});
+route('POST', '/api/push/off', 'user', async ({ body, user }) => { const e = s(body.endpoint, 1000); if (db.devices(user!.id).includes(e)) db.unsubscribe(e); return { ok: true }; });
+route('POST', '/api/push/pull', 'user', async ({ body, user }) => db.pull(s(body.endpoint, 1000), user!.id));
+route('POST', '/api/push/test', 'user', async ({ user }) => { notify([user!.id], 'Notifications work', 'Mesh will tell you here when something needs you.', 'today'); return { ok: true }; });
+
+const sent = (k: string) => db.kvGet<string[]>('sent', []).includes(k);
+const markSent = (k: string) => db.kvSet('sent', [...db.kvGet<string[]>('sent', []), k].slice(-60));
+/** Every half minute: approve what closed, remind an hour before closing, and give the final count for khala. */
+let ticking = false;
+async function tick() {
+  if (!live || ticking) return;
+  ticking = true;
+  try {
+    const now = Date.now(), c = closes(), today = dhaka(now);
+    let news = await decideMeals((r, k) => now >= closeAt(r.date, k, c), true, null) > 0;
+    const say = (key: string, users: number[], title: string, body: string, link: string) => { if (users.length) { notify(users, title, body, link); news = true; } markSent(key); };
+    for (const date of [today.date, nextDate(today.date)]) for (const k of SLOTS) {
+      const at = closeAt(date, k, c), soon = now < at && at - now <= 3600_000, over = now >= at && now - at < 2 * 3600_000;
+      const key = `${soon ? 'soon' : 'final'}:${date}:${k}`;
+      if ((!soon && !over) || sent(key)) continue;
+      const month = (await sheet.months()).find(m => m.key === date.slice(0, 7));
+      if (!month || lockedMonths().includes(month.title)) continue;
+      const m = await sheet.month(month.title, true), day = m.days.find(d => d.date === date); if (!day) continue;
+      const all = m.members.map(n => ({ n, x: split(day.meals[n] ?? 0, db.meal(month.title, date, n)) }));
+      const name = `${slotName(k)}, ${dayText(date)}`;
+      if (over) {
+        const eat = all.filter(a => a.x[k] > 0);
+        say(key, admins(), `${name}: ${plural(eat.reduce((a, b) => a + b.x[k], 0), 'meal')}`, eat.length ? `Final count for khala. ${eat.map(a => `${a.n} ${a.x[k]}`).join(', ')}` : 'Final count for khala: nobody is eating.', 'meals');
+      } else {
+        const waiting = all.filter(a => a.x[`w${k}`] !== null), quiet = all.filter(a => !a.x[`m${k}`]);
+        if (waiting.length) say(key, admins(), `${name} closes within an hour`, `Waiting for approval: ${waiting.map(a => a.n).join(', ')}. They are approved by themselves at closing.`, 'approve');
+        say(key, quiet.flatMap(a => usersOf(a.n)), `${name} closes within an hour`, 'You haven\'t marked it yet. Choose your meals, or 0 if you are out.', 'meals');
+      }
+    }
+    if (today.hour === 10 || today.hour === 20) {
+      const key = `bazar:${today.date}:${today.hour}`, old = db.waitingTrips().filter(t => now - t.at > 3600_000);
+      if (old.length && !sent(key)) say(key, admins(), `${plural(old.length, 'bazar trip')} still waiting`, old.map(t => `${t.member} ${taka(t.expr)}`).join(', '), 'approve');
+    }
+    if (news) broadcast('note');
+  } catch (e) { console.error('  Meal check failed, trying again soon:', e instanceof Error ? e.message : e); }
+  finally { ticking = false; }
+}
+setInterval(tick, 30_000);
 
 // users (admin)
 route('GET', '/api/users', 'admin', async () => db.users());
@@ -604,10 +841,9 @@ route('POST', '/api/refresh', 'user', async () => { if (live) live.invalidate();
 // Every open app keeps one /api/events stream. When the sheet changes (edited in Google
 // Sheets or through the app), the server tells every device to reload at once.
 const streams = new Set<ServerResponse>();
-const sync = { version: 0, at: Date.now(), mode: 'drive' as 'drive' | 'hash', last: '', quietUntil: 0 };
-function broadcast(kind: 'sheet' | 'app', by = '') {
+const sync = { version: 0, at: Date.now(), mode: 'drive' as 'drive' | 'hash', last: '' };
+function broadcast(kind: 'sheet' | 'app' | 'note', by = '') {
   sync.version++; sync.at = Date.now();
-  if (kind === 'app') sync.quietUntil = Date.now() + 9000; // our own write will also bump the sheet's edit time
   const msg = `data: ${JSON.stringify({ kind, by, version: sync.version, at: sync.at })}\n\n`;
   for (const r of streams) r.write(msg);
 }
@@ -631,7 +867,8 @@ async function watch() {
       try { mark = await live.modifiedTime(); }
       catch { sync.mode = 'hash'; console.log('  Live sync: Drive API not available, checking the sheet contents instead (slightly slower).'); return; }
     } else mark = await live.fingerprint();
-    if (sync.last && mark !== sync.last && Date.now() > sync.quietUntil) { live.invalidate(); broadcast('sheet'); }
+    if (sync.last && mark !== sync.last && Date.now() > live.writtenAt() + 9000) { // our own write also bumps the sheet's edit time
+      live.invalidate(); broadcast('sheet'); }
     sync.last = mark;
   } catch { /* network blip: try again next tick */ }
 }
@@ -815,7 +1052,7 @@ const server = createServer(async (req, res) => {
     const out = await r!.fn({ req, res, url, user, body });
     if (res.headersSent) return; // event stream
     send(res, 200, out ?? { ok: true });
-    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar|qr|card|drive|backup)/.test(url.pathname)) { live?.invalidate(); broadcast('app', user.display); }
+    if (req.method !== 'GET' && user && !/^\/api\/(login|logout|password|refresh|users|backups|avatar|qr|card|drive|backup|notes|push)/.test(url.pathname)) broadcast('app', user.display);
   } catch (e) {
     const status = e instanceof HttpError ? e.status : 502;
     if (!(e instanceof HttpError)) console.error(new Date().toISOString(), e);
@@ -836,6 +1073,7 @@ server.listen(PORT, conf.host ?? '0.0.0.0', async () => {
   await connect();
   if (live) console.log(`\n  Connected to the sheet: ${google.months} month tabs, newest is ${google.newest}\n`);
   else console.log(`\n  Google not connected yet: ${google.error}\n  Finish it in the browser page that just opened.\n`);
+  tick(); // catch up on meals that closed while Mesh was off
   setTimeout(() => live && backup().catch(e => console.error('Backup failed:', e.message)), 15_000);
   setInterval(() => live && backup().catch(e => console.error('Backup failed:', e.message)), 6 * 3600_000);
   setInterval(() => { if (!live && existsSync(keyFile)) connect().catch(() => {}); }, 60_000);

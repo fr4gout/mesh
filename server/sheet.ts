@@ -213,13 +213,14 @@ export function makeSheet(g: Google) {
   const loading = new Map<string, Promise<unknown>>();
   const TTL = 120_000;
   const STALE_WAIT = 2500;
+  let gen = 0; // goes up on every change; a read that began before the change must not count as new
   function load<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    let p = loading.get(key) as Promise<T> | undefined;
-    if (!p) {
-      p = fn().then(value => { cache.set(key, { at: Date.now(), value, stale: false }); return value; })
-        .finally(() => loading.delete(key));
-      loading.set(key, p);
-    }
+    const running = loading.get(key) as Promise<T> | undefined;
+    if (running) return running;
+    const began = gen;
+    const p: Promise<T> = fn().then(value => { if (began === gen || !cache.has(key)) cache.set(key, { at: Date.now(), value, stale: began !== gen }); return value; })
+      .finally(() => { if (loading.get(key) === p) loading.delete(key); });
+    loading.set(key, p);
     return p;
   }
   async function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -232,7 +233,10 @@ export function makeSheet(g: Google) {
     const old = new Promise<T>(r => setTimeout(() => r(hit.value as T), STALE_WAIT));
     return Promise.race([p.catch(() => hit.value as T), old]);
   }
-  const invalidate = () => { for (const v of cache.values()) v.stale = true; };
+  const invalidate = () => { gen++; loading.clear(); for (const v of cache.values()) v.stale = true; };
+
+  let written = 0; // when Mesh itself last changed the sheet
+  const wrote = () => { written = Date.now(); invalidate(); };
 
   async function tabs() { return cached('tabs', () => g.tabs()); }
   async function months() {
@@ -258,7 +262,7 @@ export function makeSheet(g: Google) {
         .filter(x => x.meals || x.spent);
     });
   }
-  async function write(data: { range: string; values: Cell[][] }[]) { await g.update(data); invalidate(); }
+  async function write(data: { range: string; values: Cell[][] }[]) { await g.update(data); wrote(); }
 
   /**
    * Bill-row shares for a freshly made month, from Settings members: everyone named pays khala;
@@ -328,6 +332,7 @@ export function makeSheet(g: Google) {
   return {
     tabs, months, month, payments, items, settings, dashboard, invalidate, email: g.email, exportXlsx: () => g.exportXlsx(), modifiedTime: () => g.modifiedTime(),
     /** Fallback fingerprint when Drive can't be asked: open month + payments. */
+    writtenAt: () => written,
     async fingerprint() { const m = (await months())[0]; const r = await g.batchGet([...(m ? [`${q(m.title)}!A1:Z100`] : []), `'Payments Log'!B6:H600`, 'Settings!A1:J45']); return JSON.stringify(r).length + ':' + hash(JSON.stringify(r)); },
 
     async setMeal(title: string, date: string, member: string, count: number) {
@@ -401,7 +406,7 @@ export function makeSheet(g: Google) {
       if (p.type === 'House Bill') await linkPaid(p.date.slice(0, 7));
     },
     linkPaid,
-    async deletePayment(row: number) { await g.clear([`'Payments Log'!B${row}`, `'Payments Log'!D${row}:H${row}`]); invalidate(); },
+    async deletePayment(row: number) { await g.clear([`'Payments Log'!B${row}`, `'Payments Log'!D${row}:H${row}`]); wrote(); },
     async addItem(i: { date: string; item: string; category: string; qty: string; unit: string; price: string; by: string; note: string }) {
       const rows = (await g.batchGet([`'Bazar Items'!B${ITEM_FIRST}:B${ITEM_LAST}`]))[0];
       let r = ITEM_FIRST; while (r - ITEM_FIRST < rows.length && str(rows[r - ITEM_FIRST]?.[0])) r++;
@@ -411,7 +416,7 @@ export function makeSheet(g: Google) {
         { range: `'Bazar Items'!D${r}:J${r}`, values: [[i.item, i.category, i.qty, i.unit, asEntry(i.price), i.by, i.note]] },
       ]);
     },
-    async deleteItem(row: number) { await g.clear([`'Bazar Items'!B${row}`, `'Bazar Items'!D${row}:J${row}`]); invalidate(); },
+    async deleteItem(row: number) { await g.clear([`'Bazar Items'!B${row}`, `'Bazar Items'!D${row}:J${row}`]); wrote(); },
     async saveGeneral(manager: string, managerFull: string, bkash: number) {
       await write([{ range: 'Settings!C4:C6', values: [[manager], [managerFull], [bkash]] }]);
     },
@@ -527,7 +532,7 @@ export function makeSheet(g: Google) {
       if (!tpl) throw new Error('The sheet has no TEMPLATE tab');
       const monthIdx = t.filter(x => monthKey(x.title)).map(x => x.index);
       await g.duplicate(tpl.sheetId, title, monthIdx.length ? Math.min(...monthIdx) : t.length);
-      invalidate();
+      wrote();
       const m = await month(title).catch(() => null);
       const dateCol = m ? m.pos.dateCol : 13, firstRow = m ? (m.days[0]?.row ?? 8) : 8;
       await write([{ range: `${q(title)}!${a1(firstRow, dateCol)}`, values: [[key + '-01']] }]);

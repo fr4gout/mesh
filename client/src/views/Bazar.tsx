@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { ReadOnlyNote, useApp } from '../App.tsx';
 import { api, calc, dayOf, fileToJpeg, longDate, terms, tk, todayIso, weekday, type Day, type PhotoMeta } from '../lib.ts';
 import { Rota } from './Today.tsx';
+import { WaitingTrips } from './Approve.tsx';
 import { Avatar, Select, Sheet, Skeleton, useToast } from '../ui.tsx';
 
 export function AmountField({ id, value, onChange, label = 'Amount (৳)', placeholder = 'e.g. 130+1500+110', big = false }: { id: string; value: string; onChange: (v: string) => void; label?: string; placeholder?: string; big?: boolean }) {
@@ -36,13 +37,17 @@ export function Bazar() {
   const add = async (e: FormEvent) => {
     e.preventDefault(); if (Number.isNaN(calc(expr))) return toast('Check the amount', true);
     setBusy(true);
-    try { await api('/api/bazar', 'POST', { title, date: theDate, expr, shoppers: shop, desc });
-      if (photo) { await api('/api/photos', 'POST', { title, date: theDate, data: await fileToJpeg(photo) }); setPhoto(null); }
-      toast(`Added ${tk(calc(expr))} to ${longDate(theDate)}`); setExpr(''); setDesc(''); await Promise.all([reloadMonth(), reloadExtras()]); }
+    try {
+      const data = photo && await fileToJpeg(photo); // read it first: a bad photo must not leave a half-saved trip
+      const r = await api<{ waiting?: boolean; id?: number }>('/api/bazar', 'POST', { title, date: theDate, expr, shoppers: shop, desc });
+      const lost = data && await api('/api/photos', 'POST', { title, date: theDate, data, trip: r.id }).then(() => false, () => true);
+      setPhoto(null);
+      toast(lost ? 'The bazar is saved, but the photo did not upload' : r.waiting ? `${tk(calc(expr))} sent. Waiting for the manager.` : `Added ${tk(calc(expr))} to ${longDate(theDate)}`, !!lost); setExpr(''); setDesc(''); await Promise.all([reloadMonth(), reloadExtras()]); }
     catch (x) { toast((x as Error).message, true); } finally { setBusy(false); }
   };
 
   const trips = list.filter(d => d.amount);
+  const waiting = (extras?.waitingTrips ?? []).filter(x => x.title === title);
   const biggest = trips.reduce<Day | null>((x, d) => (!x || d.amount > x.amount ? d : x), null);
   return (
     <>
@@ -60,8 +65,8 @@ export function Bazar() {
             <label className="f">What was bought<input id="bz-desc" value={desc} onChange={e => setDesc(e.target.value)} placeholder="chal 5kg, murgi 3kg (optional)" /></label>
             <label className="photo-pick"><input type="file" accept="image/*" capture="environment" onChange={e => setPhoto(e.target.files?.[0] ?? null)} />
               <span className="photo-ic" aria-hidden="true">＋</span><span>{photo ? <>Slip photo: <b>{photo.name}</b></> : 'Add a photo of the bazar slip (optional)'}</span></label>
-            <button className="btn wide" disabled={busy || !expr}>{busy ? 'Saving…' : 'Add to the sheet'}</button>
-            <p className="muted small">A second trip on the same day is added to that day's sum, the way you write it in the sheet. Who paid goes in Payments.</p>
+            <button className="btn wide" disabled={busy || !expr}>{busy ? 'Saving…' : isAdmin ? 'Add to the sheet' : 'Send for approval'}</button>
+            <p className="muted small">{isAdmin ? '' : 'It goes into the sheet when the manager approves it. '}A second trip on the same day is added to that day's sum, the way you write it in the sheet. Who paid goes in Payments.</p>
           </form>
         </section>}
 
@@ -72,6 +77,7 @@ export function Bazar() {
             <div><span>Average trip</span><b>{tk(trips.length ? month.kpi.spent / trips.length : 0)}</b></div>
             <div><span>Biggest day</span><b>{biggest ? `${dayOf(biggest.date)} ${weekday(biggest.date)}` : '–'}</b></div>
           </div>
+          {waiting.length > 0 && <><div className="plain-h" style={{ marginTop: 26 }}><h2>Waiting for approval</h2><span className="muted small">Not in the sheet yet</span></div><WaitingTrips trips={waiting} /></>}
           <div className="plain-h" style={{ marginTop: 26 }}><h2>Bazar turns</h2><span className="muted small">Moves on by itself after each trip</span></div>
           <Rota full />
           <div className="plain-h" style={{ marginTop: 26 }}><h2>Trips</h2><span className="muted small">Newest first</span></div>

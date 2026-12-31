@@ -25,6 +25,7 @@ export const Icon = {
   arrow: () => <svg viewBox="0 0 24 24" {...P}><path d="M5 12h14M13 6l6 6-6 6" /></svg>,
   cart: () => <svg viewBox="0 0 24 24" {...P}><path d="M3 4h2l2.2 11h10.6L20 7H6.2" /><circle cx="9" cy="19" r="1.4" /><circle cx="17" cy="19" r="1.4" /></svg>,
   wallet: () => <svg viewBox="0 0 24 24" {...P}><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a1 1 0 0 1-1-1Z" /><path d="M4 7V6a2 2 0 0 1 2-2h10v3M16 13.5h.01" /></svg>,
+  bell: () => <svg viewBox="0 0 24 24" {...P}><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15Z" /><path d="M10 21h4" /></svg>,
   bolt: () => <svg viewBox="0 0 24 24" {...P}><path d="M13 3 5 14h6l-1 7 8-11h-6Z" /></svg>,
 };
 

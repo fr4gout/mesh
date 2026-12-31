@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApp } from '../App.tsx';
-import { addDays, api, dayOf, markSeen, nf, seen, terms, tk, todayIso, useCountUp, weekday, type Month } from '../lib.ts';
+import { SLOTS, addDays, api, closeAt, dayOf, markSeen, nf, seen, slotName, terms, tk, todayIso, useCountUp, weekday, type Month } from '../lib.ts';
 import { Avatar, Card, Icon, Money, Select, useToast } from '../ui.tsx';
+import { ClosingLine, KhalaCount, SlotStep, useMealEdit, type MealEdit } from './Meals.tsx';
 
 
 
 export function Today() {
-  const { month, title, monthError, me, isOpen, boot } = useApp();
+  const { month, monthError, me, isOpen, boot, isAdmin, extras } = useApp();
+  const edit = useMealEdit();
   if (monthError && !month) return <Card title="Couldn't read this month"><p className="muted">{monthError}</p></Card>;
   if (!month) return <div className="home"><div className="skel" style={{ gridArea: 'hero', height: 220 }} /><div className="skel" style={{ gridArea: 'chart', height: 340 }} /></div>;
   const m = month;
@@ -24,6 +26,11 @@ export function Today() {
 
   return (
     <>
+    {isAdmin && (() => {
+      const meals = (extras?.waitingMeals ?? []).length, trips = (extras?.waitingTrips ?? []).length;
+      const what = [meals && `meals from ${meals} ${meals === 1 ? 'person or day' : 'people or days'}`, trips && `${trips} bazar ${trips === 1 ? 'trip' : 'trips'}`].filter(Boolean).join(' and ');
+      return what && <div className="nudges"><div className="nudge" role="status"><span className="nudge-i" aria-hidden="true">!</span><p>Waiting for your approval: {what}.</p><div className="nudge-a"><a className="btn sm" href="#approve">Review</a></div></div></div>;
+    })()}
     <Nudges m={m} today={t} dayNo={dayNo} n={n} mine={mine} manager={manager} />
     <div className="home">
       <header className="hero">
@@ -36,15 +43,14 @@ export function Today() {
         {isOpen && <div className="hero-act"><a className="btn" href="#bazar"><Icon.plus />Add bazar</a><a className="btn ghost" href="#meals">All meals</a></div>}
       </header>
 
-      {isOpen && todayRow && (() => {
+      {todayRow && (() => {
         const myName = m.members.find(x => x.toLowerCase() === me.member.toLowerCase());
         const tom = m.days.find(d => d.date === addDays(t, 1));
-        const sum = (d?: Month['days'][number]) => d ? Object.values(d.meals).reduce((a, b) => a + b, 0) : 0;
         return (
           <div className="quick-wrap">
-            {myName && <QuickMeals date={t} label="Your meals today" name={myName} value={todayRow.meals[myName] ?? 0} house={sum(todayRow)} />}
-            {myName && tom && <QuickMeals date={tom.date} label="Tomorrow" name={myName} value={tom.meals[myName] ?? 0} house={sum(tom)} out />}
-            <div className="cook"><span className="muted small">Khala cooks for</span><b>{sum(todayRow)}</b><span className="muted small">today</span>{tom && <><b>{sum(tom)}</b><span className="muted small">tomorrow</span></>}</div>
+            {myName && <QuickMeals edit={edit} date={t} label="Your meals today" name={myName} />}
+            {myName && tom && <QuickMeals edit={edit} date={tom.date} label="Tomorrow" name={myName} out />}
+            <KhalaCount />
           </div>);
       })()}
 
@@ -84,33 +90,15 @@ function RateFigure({ v }: { v: number }) {
   return <span className="fig"><span className="cur">৳</span>{Number(whole).toLocaleString('en-IN')}<span className="dec">.{dec}</span></span>;
 }
 
-/** Your meals today, one tap away. */
-function QuickMeals({ date, name, value, house, label, out }: { date: string; name: string; value: number; house: number; label: string; out?: boolean }) {
-  const { title, reloadMonth, canWrite } = useApp();
-  const toast = useToast();
-  const [v, setV] = useState(value);
-  const [bump, setBump] = useState(0);
-  const timer = useRef(0);
-  useEffect(() => setV(value), [value]);
-  const change = (d: number) => {
-    const next = Math.max(0, Math.min(9, v + d)); if (next === v && d !== 0) return;
-    setV(next); setBump(b => b + 1);
-    clearTimeout(timer.current);
-    timer.current = window.setTimeout(async () => {
-      try { await api('/api/meals', 'PUT', { title, date, counts: { [name]: next } }); toast(`Saved: ${next} ${next === 1 ? 'meal' : 'meals'} ${out ? 'tomorrow' : 'today'}`); }
-      catch (e) { toast((e as Error).message, true); setV(value); }
-      reloadMonth();
-    }, 700);
-  };
+/** Your lunch and dinner, one tap away. */
+function QuickMeals({ edit, date, name, label, out }: { edit: MealEdit; date: string; name: string; label: string; out?: boolean }) {
+  const none = SLOTS.every(k => edit.shown(date, name, k) === 0 && edit.get(date, name)[`m${k}`]);
+  const can = SLOTS.filter(k => edit.may(date, name, k));
   return (
-    <section className={'quick' + (out ? ' tomorrow' : '')} aria-label={label}>
-      <div className="quick-t"><b>{label}</b><span className="muted small">{house + (v - value)} in the house{out ? ` on ${dayOf(date)} ${weekday(date)}` : ''}</span>
-        {out && canWrite && <button className="linkish" onClick={() => change(-v)} disabled={v === 0}>{v === 0 ? "You're out" : "I'm out tomorrow"}</button>}</div>
-      <div className="quick-c">
-        <button className="round" onClick={() => change(-1)} disabled={!canWrite || v === 0} aria-label="One meal less">−</button>
-        <span key={bump} className={'quick-n' + (bump ? ' bump' : '')} aria-live="polite">{v}</span>
-        <button className="round plus" onClick={() => change(1)} disabled={!canWrite} aria-label="One meal more">+</button>
-      </div>
+    <section className={'quick two' + (out ? ' tomorrow' : '')} aria-label={label}>
+      <div className="quick-t"><b>{label}</b><ClosingLine date={date} />
+        {out && can.length > 0 && <button className="linkish" disabled={none} onClick={() => edit.set(date, { [name]: Object.fromEntries(can.map(k => [k, 0])) })}>{none ? "You're out" : "I'm out tomorrow"}</button>}</div>
+      <div className="slots">{SLOTS.map(k => <SlotStep key={k} edit={edit} date={date} name={name} slot={k} />)}</div>
     </section>
   );
 }
@@ -242,14 +230,16 @@ export function WhoPays({ who, me, manager }: { who: Month['who']; me?: string; 
 
 /** Small banners: meals not marked by 3pm, bill due near month end, bazar running over last month's pace. */
 function Nudges({ m, today, dayNo, n, mine, manager }: { m: Month; today: string; dayNo: number; n: number; mine?: Month['settle'][number]; manager: string }) {
-  const { isOpen, me, boot } = useApp();
+  const { isOpen, me, boot, extras } = useApp();
   const [, force] = useState(0);
   if (!isOpen) return null;
   const items: { k: string; text: ReactNode; act?: ReactNode }[] = [];
-  const todayRow = m.days.find(d => d.date === today);
-  const myCount = todayRow && me.member ? todayRow.meals[me.member] ?? 0 : 1;
-  if (todayRow && me.member && myCount === 0 && new Date().getHours() >= 15)
-    items.push({ k: `meals-${today}`, text: <>You haven't marked any meals today.</>, act: <button className="btn sm" onClick={() => document.querySelector('.quick')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Mark meals</button> });
+  // the next meal that closes within three hours and that you haven't chosen
+  const name = m.members.find(x => x.toLowerCase() === me.member.toLowerCase());
+  const open = name && extras && [today, addDays(today, 1)].filter(d => m.days.some(x => x.date === d)).flatMap(date => SLOTS.map(k => ({ date, k, left: closeAt(date, k, extras.closes) - Date.now() })))
+    .find(x => x.left > 0 && x.left < 3 * 3600_000 && !extras.splits[x.date]?.[name]?.[`m${x.k}`]);
+  if (open)
+    items.push({ k: `meals-${open.date}-${open.k}`, text: <>You haven't marked {slotName(open.k).toLowerCase()} for {open.date === today ? 'today' : 'tomorrow'}.</>, act: <button className="btn sm" onClick={() => document.querySelector('.quick')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Mark meals</button> });
   if (mine && mine.total > 0.5 && dayNo >= n - 4)
     items.push({ k: `bill-${m.key}-${today}`, text: <>Your bill of <b>{tk(mine.total)}</b> is due to {manager} by the end of the month.</>, act: <a className="btn sm" href="#money">Tell {manager} I paid</a> });
   const done = boot.dashboard.filter(r => r.key < m.key && r.meals >= 30).sort((a, b) => (a.key < b.key ? 1 : -1))[0];

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { dhaka, type Closes, type MealRow, type Slot, type Split } from '../../server/rules.ts';
+export { SLOTS, closeAt, slotName, split, type Closes, type Slot, type Split } from '../../server/rules.ts';
 
 // ---------------------------------------------------------------- types (mirror the server)
 export type Role = 'admin' | 'member';
@@ -38,7 +40,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
 // ---------------------------------------------------------------- format
 export const tk = (n: number, d = 0) => '৳' + (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
 export const nf = (n: number, d = 0) => (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
-export const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+export const todayIso = () => dhaka().date; // the house's day, also on a phone set to another country
 export const dayOf = (iso: string) => Number(iso.slice(8, 10));
 export const weekday = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' });
 export const longDate = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -112,10 +114,13 @@ export function useHash(def: string) {
 export const monthNow = (add = 0) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + add); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
 export type Req = { id: number; at: string; userId: number; member: string; title: string; kind: string; date: string; was: number | null; value: number | null; note: string; status: 'pending' | 'accepted' | 'denied'; reply: string; decidedBy: string; decidedAt: string };
-export type Guest = { id: number; at: string; title: string; date: string; host: string; count: number; note: string; by: string };
+export type Guest = { id: number; at: string; title: string; date: string; host: string; count: number; note: string; by: string; slot: Slot | ''; status: 'ok' | 'pending' | 'removing' };
+export type MealWait = MealRow & { title: string; date: string; member: string };
+export type Trip = { id: number; at: number; userId: number; member: string; title: string; date: string; expr: string; shoppers: string[]; desc: string; photos: number[] };
+export type Note = { id: number; at: number; title: string; body: string; link: string; read: number };
 export type PhotoMeta = { id: number; date: string; by: string; at: string };
 export type Claim = { id: number; at: string; userId: number; member: string; title: string; date: string; expr: string; type: string; method: string; txid: string; note: string; status: 'pending' | 'confirmed' | 'rejected'; reply: string; decidedBy: string; decidedAt: string; row: number | null };
-export type Extras = { locked: string[]; rota: string[]; guests: Guest[]; photos: PhotoMeta[]; claims: Claim[]; pendingClaims: number };
+export type Extras = { locked: string[]; rota: string[]; guests: Guest[]; photos: PhotoMeta[]; claims: Claim[]; pendingClaims: number; closes: Closes; splits: Record<string, Record<string, Split>>; waitingMeals: MealWait[]; waitingTrips: Trip[]; unread: number };
 
 /** Shrinks a photo on the phone before upload: longest side 1400px, JPEG. */
 export function fileToJpeg(file: File, max = 1400, q = 0.8): Promise<string> {

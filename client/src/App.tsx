@@ -10,6 +10,9 @@ import { Settle } from './views/Settle.tsx';
 import { Items } from './views/Items.tsx';
 import { History } from './views/History.tsx';
 import { Requests } from './views/Requests.tsx';
+import { Approve } from './views/Approve.tsx';
+import { Bell } from './views/Notes.tsx';
+import { stopPush, syncPush } from './push.ts';
 import { Admin } from './views/Admin.tsx';
 import { Account, Login, Setup } from './views/Auth.tsx';
 import { GoogleSetup, type GoogleStatus } from './views/Google.tsx';
@@ -31,6 +34,7 @@ const NAV = [
   { id: 'meals', label: 'Meals', icon: Icon.meals, group: 'Every day' },
   { id: 'bazar', label: 'Bazar', icon: Icon.bazar, group: 'Every day' },
   { id: 'money', label: 'Payments', icon: Icon.money, group: 'Every day' },
+  { id: 'approve', label: 'Approvals', icon: Icon.check, admin: true, group: 'Every day' },
   { id: 'settle', label: 'Settle up', icon: Icon.settle, group: 'Month end' },
   { id: 'items', label: 'Bazar items', icon: Icon.items, group: 'Month end' },
   { id: 'history', label: 'History', icon: Icon.history, group: 'Month end' },
@@ -116,6 +120,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
   });
   useEffect(() => { setMore(false); window.scrollTo({ top: 0 }); }, [route]);
   useEffect(() => { setAvatars(b?.avatars); }, [b?.avatars]);
+  useEffect(() => { syncPush().catch(() => {}); }, []);
 
   if (boot.error && !b) return <div className="auth"><div className="card margin"><h2>Couldn't load the sheet</h2><p className="muted" style={{ margin: '8px 0 14px' }}>{boot.error}</p><button className="btn" onClick={boot.reload}>Try again</button></div></div>;
   if (!b) return <div className="auth"><div className="skel" style={{ width: 320, height: 260 }} /></div>;
@@ -129,7 +134,11 @@ function Signed({ onLogout }: { onLogout: () => void }) {
     month: month.data, monthError: month.error, reloadMonth: month.reload,
     pays: pays.data, reloadPays: pays.reload, reloadBoot: boot.reload, version,
   };
-  const logout = async () => { await api('/api/logout', 'POST').catch(() => {}); onLogout(); };
+  const logout = async () => { await stopPush(false).catch(() => {}); await api('/api/logout', 'POST').catch(() => {}); onLogout(); };
+  const badge: Record<string, number> = {
+    requests: b.pending, money: extras.data?.pendingClaims ?? 0,
+    approve: isAdmin ? (extras.data?.waitingTrips.length ?? 0) + (extras.data?.waitingMeals ?? []).reduce((a, r) => a + (r.wl !== null ? 1 : 0) + (r.wd !== null ? 1 : 0), 0) : 0,
+  };
   const nav = NAV.filter(n => (!n.admin || isAdmin) && !n.hidden);
   const view = me.mustChange ? 'account' : (NAV.some(n => n.id === route && (!n.admin || isAdmin)) ? route : 'today');
   const bottomIds = ['today', 'meals', 'bazar', 'money'];
@@ -151,6 +160,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
     case 'items': page = <Items />; break;
     case 'history': page = <History />; break;
     case 'requests': page = <Requests />; break;
+    case 'approve': page = <Approve />; break;
     case 'admin': page = <Admin />; break;
     case 'account': page = <Account onLogout={logout} forced={me.mustChange} onChanged={boot.reload} />; break;
     default: page = <Today />;
@@ -166,7 +176,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
           <div className="side-live" data-tip={live.ok ? `Live, ${live.ago}` : 'Reconnecting'}><Live ok={live.ok} ago={live.ago} /></div>
           <nav className="tabs" aria-label="Pages">
             {groups.map(g => <div key={g} className="tab-g"><span className="tab-gl">{g}</span>
-              {nav.filter(n => n.group === g).map(n => <a key={n.id} className="tab" href={'#' + n.id} data-tip={n.label} aria-label={n.label} aria-current={view === n.id ? 'page' : undefined}><n.icon /><span className="tab-l">{n.label}</span>{n.id === 'requests' && b.pending > 0 && <span className="tab-badge">{b.pending}</span>}{n.id === 'money' && (extras.data?.pendingClaims ?? 0) > 0 && <span className="tab-badge">{extras.data!.pendingClaims}</span>}</a>)}
+              {nav.filter(n => n.group === g).map(n => <a key={n.id} className="tab" href={'#' + n.id} data-tip={n.label} aria-label={n.label} aria-current={view === n.id ? 'page' : undefined}><n.icon /><span className="tab-l">{n.label}</span>{badge[n.id] > 0 && <span className="tab-badge">{badge[n.id]}</span>}</a>)}
             </div>)}
           </nav>
           <div className="who">
@@ -177,6 +187,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
                 <span className="muted small">{me.member && me.member !== me.display ? me.member : '@' + me.username}</span>
               </span>
             </a>
+            <Bell />
             <button className="icon-btn" onClick={logout} aria-label="Log out" title="Log out"><Icon.out /></button>
           </div>
         </aside>
@@ -190,6 +201,7 @@ function Signed({ onLogout }: { onLogout: () => void }) {
             <div className="top-r">
               <Select className="monthpick" ariaLabel="Month" value={title} onChange={setTitle} align="right"
                 options={b.months.map(m => ({ value: m.title, short: m.title.replace(/^(\S{3})\S*/, '$1'), label: m.title === b.open ? <>{m.title} <span className="badge mint">open</span></> : m.title }))} />
+              <Bell />
               <a href="#account" className="me-btn" aria-label="My account"><Avatar name={me.member || me.display} /></a>
             </div>
           </header>
@@ -201,11 +213,11 @@ function Signed({ onLogout }: { onLogout: () => void }) {
         <nav className="bottom" aria-label="Pages">
           {bIdx >= 0 && <span className="blob" style={{ transform: `translateX(${bIdx * 100}%)` }} />}
           {bottomIds.map(id => { const n = NAV.find(x => x.id === id)!; return <a key={id} href={'#' + id} aria-current={view === id ? 'page' : undefined}><n.icon />{n.label === 'Payments' ? 'Money' : n.label}</a>; })}
-          <button onClick={() => setMore(true)} aria-current={bIdx < 0 ? 'page' : undefined} style={bIdx < 0 ? { color: 'var(--mint)' } : undefined}><Icon.more />More{b.pending > 0 && isAdmin && <span className="dot-badge" />}</button>
+          <button onClick={() => setMore(true)} aria-current={bIdx < 0 ? 'page' : undefined} style={bIdx < 0 ? { color: 'var(--mint)' } : undefined}><Icon.more />More{isAdmin && badge.requests + badge.approve > 0 && <span className="dot-badge" />}</button>
         </nav>
         <Sheet open={more} onClose={() => setMore(false)} label="More pages">
           <div className="menu">
-            {nav.filter(n => !bottomIds.includes(n.id)).map(n => <a key={n.id} href={'#' + n.id}><n.icon />{n.label}{n.id === 'requests' && b.pending > 0 && <span className="tab-badge">{b.pending}</span>}</a>)}
+            {nav.filter(n => !bottomIds.includes(n.id)).map(n => <a key={n.id} href={'#' + n.id}><n.icon />{n.label}{badge[n.id] > 0 && <span className="tab-badge">{badge[n.id]}</span>}</a>)}
             <a href="#account"><Icon.user />My account · {me.display}</a>
             <button onClick={logout}><Icon.out />Log out</button>
           </div>

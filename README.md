@@ -191,12 +191,17 @@ Tip: use your own domain (e.g. `mesh.synclabscript.dev`) from the start. Then mo
 
 ## Everyday features
 
-- **Meals today and tomorrow:** the home screen has + and − for your own meals today and tomorrow, an "I'm out tomorrow" button, and how many meals khala cooks today and tomorrow.
-- **Reminders:** a banner when you haven't marked meals by 3pm, when your bill is due in the last days of the month, and when bazar is running over last month's pace.
-- **Bazar turns:** a rota of who goes next. It moves on by itself when someone adds a trip; you can swap your turn on the Bazar page.
+- **Lunch and dinner:** the home screen has + and − for your own lunch and dinner today and tomorrow, and an "I'm out tomorrow" button. Lunch closes at 12 midnight the night before, dinner at 5:00 pm the same day (Bangladesh time; change it in Admin → House settings). Lunch on the 1st stays open until 10:00 am. After closing only admins can change that meal. The sheet still gets one total per day; Mesh remembers the split.
+- **Meal approval:** a member's meals wait on the **Approvals** page until an admin approves or rejects them, one by one or all at once. If nobody does, they approve themselves at closing time.
+- **Khala's count:** lunch and dinner for today and tomorrow, like "5 approved, 1 waiting", then one final number after closing.
+- **Bazar approval:** a member's bazar trip is not in the sheet or the totals until an admin approves it. This never happens by itself; admins are reminded at 10 am and 8 pm.
+- **Bazar money:** the Meals page shows what is left, paid in, spent, and what is still waiting for approval.
+- **Notifications:** the bell lists what happened. Tap **Allow notifications** once on each phone or computer to also get them when Mesh is closed. This needs the https:// address. On iPhone (iOS 16.4 or newer), add Mesh to the Home Screen first and allow them from there.
+- **Reminders:** a banner when a meal you haven't chosen closes within three hours, when your bill is due in the last days of the month, and when bazar is running over last month's pace.
+- **Bazar turns:** a rota of who goes next. It moves on by itself when a trip goes into the sheet; you can swap your turn on the Bazar page.
 - **Slip photos:** add a photo of the bazar slip when adding a trip, or later on any trip. Photos are kept on the PC in `data/photos`.
 - **I paid OHI:** members send the amount and bKash/Nagad transaction ID (or Cash). The manager taps "Got it, confirm" and it goes into the sheet's Payments Log.
-- **Guests:** on Meals, add guest meals to a host. They are added to the host's own count, so the host pays.
+- **Guests:** on Meals, add guest meals to a host, for lunch or dinner. They wait for approval like the host's own meals and are added to the host's own count, so the host pays.
 - **Share summary:** on Settle up, one button makes an image of everyone's bill to send in the group.
 - **Close month:** admins close a month after settling. Nobody can change it until it is reopened; members can still send fix requests.
 - **Fix requests:** members ask for corrections; admins accept or deny. Accepted meal fixes are written to the sheet.
@@ -207,8 +212,9 @@ Tip: use your own domain (e.g. `mesh.synclabscript.dev`) from the start. Then mo
 | | Member | Admin |
 |---|---|---|
 | See every month, bill, payment | ✓ | ✓ |
-| Change **own** meals (open month) | ✓ | everyone's, any month |
-| Add bazar trips (open month) | ✓ | any month, and edit a day |
+| Change **own** meals before closing time | ✓, after approval | everyone's, any month |
+| Add bazar trips (open month) | ✓, after approval | any month, and edit a day |
+| Approve meals and bazar | | ✓ |
 | Add **own** payments (open month) | ✓ | anyone's, edit and delete |
 | Add bazar items | ✓ | and delete |
 | Dues, bills paid out, rates, members, new month, logins, backups, activity log | | ✓ |
@@ -248,4 +254,6 @@ Every open phone and PC keeps a live link to the app (the green **Live** dot). T
 
 - `npm run dev`: Vite dev server on :5173, proxying `/api` to the running server on :8080.
 - `npm run check`: type-checks server and client.
+- `npm test`: approvals, closing times and notifications, against a pretend Google Sheet.
+- `npm run demo`: a pretend house on http://localhost:8099 to click around safely; it never touches your sheet or data.
 - `test/mock-google.ts`: a stand-in Sheets API for testing without a key (`NHL_CONFIG` points the server at a test config).

@@ -6,6 +6,7 @@ import { APP, HOUSE } from '../brand.ts';
 import { QrIcon, QrLogin } from './QrLogin.tsx';
 import { MeshField } from './MeshField.tsx';
 import { MyCard } from './LoginCards.tsx';
+import { PushSwitch } from './Notes.tsx';
 
 function Shell({ children }: { children: ReactNode }) {
   return <div className="auth login-bg"><MeshField /><div className="card view login-card">{children}</div></div>;
@@ -129,6 +130,7 @@ export function Account({ onLogout, forced, onChanged }: { onLogout: () => void;
           <PhoneCard />
           <section className="card acct-card acct-device" style={{ '--i': 2 } as CSSProperties}>
             <div className="acct-card-h"><span className="acct-ic">{I.phone}</span><div><h2>This device</h2><p className="muted small">Logged in for 60 days</p></div></div>
+            <PushSwitch />
             <p className="muted">On a phone, use “Add to Home Screen” from the browser menu to open {APP} like an app.</p>
             <button className="btn ghost acct-out" onClick={onLogout}>{I.out}Log out</button>
           </section>

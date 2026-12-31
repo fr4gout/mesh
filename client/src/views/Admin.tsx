@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useApp } from '../App.tsx';
-import { api, monthNow, tk, useResource, type UserRow } from '../lib.ts';
+import { api, monthNow, tk, useResource, type Closes, type UserRow } from '../lib.ts';
 import { Avatar, Card, ConfirmButton, Icon, Select, Skeleton, useToast } from '../ui.tsx';
 import { GoogleSetup, type GoogleStatus } from './Google.tsx';
 import { QrIcon, QrLogin } from './QrLogin.tsx';
@@ -100,6 +100,31 @@ function People() {
   );
 }
 
+const clock = (min: number) => { const h = ((min / 60) % 24 + 24) % 24; return `${h % 12 || 12}:00 ${h < 12 ? 'am' : 'pm'}`; };
+const hours = (from: number, to: number) => Array.from({ length: (to - from) / 60 + 1 }, (_, i) => from + i * 60);
+/** After these times members can't change a meal, and waiting meals approve themselves. */
+function ClosingTimes() {
+  const { extras, reloadExtras } = useApp();
+  const toast = useToast();
+  const [edit, setEdit] = useState<Closes | null>(null);
+  if (!extras) return null;
+  const v = edit ?? extras.closes;
+  const save = async () => { try { await api('/api/settings/closes', 'PUT', v); await reloadExtras(); setEdit(null); toast('Closing times saved'); } catch (x) { toast((x as Error).message, true); } };
+  return (
+    <Card title="Meal closing times">
+      <p className="muted small" style={{ marginBottom: 12 }}>After closing, members can't change that meal, and waiting meals approve themselves. Admins can always change meals. Times are Bangladesh time.</p>
+      <div className="form">
+        <div className="row">
+          <label className="f">Lunch closes<Select id="cl-l" value={String(v.l)} onChange={x => setEdit({ ...v, l: Number(x) })} options={hours(-360, 600).map(m => ({ value: String(m), label: m < 0 ? `${clock(m)}, day before` : m === 0 ? '12 midnight' : `${clock(m)}, same day` }))} /></label>
+          <label className="f">Dinner closes<Select id="cl-d" value={String(v.d)} onChange={x => setEdit({ ...v, d: Number(x) })} options={hours(720, 1260).map(m => ({ value: String(m), label: `${clock(m)}, same day` }))} /></label>
+        </div>
+        <button className="btn" disabled={!edit} onClick={save}>Save times</button>
+      </div>
+      <p className="muted small" style={{ marginTop: 10 }}>Lunch on the 1st stays open until at least 10:00 am, because the new month is often started that morning.</p>
+    </Card>
+  );
+}
+
 function House() {
   const { boot, reloadBoot } = useApp();
   const toast = useToast();
@@ -151,6 +176,7 @@ function House() {
           <button className="btn" onClick={() => save('/api/settings/general', { manager: g.manager, managerFull: g.managerFull, bkash: Number(g.bkash) / 100 }, 'Saved to Settings')}>Save</button>
         </div>
       </Card>
+      <ClosingTimes />
       <Card title="Rates" className="span">
         <p className="muted small" style={{ marginBottom: 10 }}>A month uses the newest row on or before it. Add a row when something changes so old months never move.</p>
         <div className="scroll"><table className="stack">
